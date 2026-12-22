@@ -1,0 +1,97 @@
+"""The structure check on a real package not written for these tests.
+
+itsdangerous 2.2.0 (BSD-3-Clause) is not kept in this repository. Fetch it into
+.external/itsdangerous (see docs/VALIDATION.md); without it these tests are skipped.
+"""
+import unittest
+from pathlib import Path
+
+from spectracer.check import check
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / ".external" / "itsdangerous" / "src" / "itsdangerous"
+FIXTURES = ROOT / "tests" / "fixtures" / "real"
+P = "itsdangerous."
+
+
+@unittest.skipUnless(PACKAGE.exists(), "itsdangerous is not fetched")
+class Itsdangerous(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.good = (FIXTURES / "itsdangerous.mmd").read_text(encoding="utf-8")
+
+    def test_corrected_diagram_conforms_and_covers_every_class(self):
+        r = check(self.good, PACKAGE)
+        self.assertTrue(r["conforms"], r)
+        self.assertEqual(r["coverage"], {"drawn": 18, "total": 18, "not_drawn": []})
+        self.assertEqual(r["unknown"], [])
+
+    def test_first_draft_has_exactly_the_ten_omissions(self):
+        r = check((FIXTURES / "itsdangerous.first-draft.mmd").read_text(encoding="utf-8"), PACKAGE)
+        self.assertEqual(r["hallucinations"], {"classes": [], "inherits": [], "uses": []})
+        self.assertEqual(len(r["omissions"]["uses"]), 10)
+        self.assertEqual(r["omissions"]["inherits"], [])
+
+    def test_planted_hallucinations(self):
+        cases = {
+            "class Encryptor": ("classes", "Encryptor"),
+            "Signer <|-- Serializer": ("inherits", [P + "serializer.Serializer", P + "signer.Signer"]),
+            "TimestampSigner <|-- Signer": ("inherits", [P + "signer.Signer", P + "timed.TimestampSigner"]),      # backwards
+            "BadPayload ..> Serializer": ("uses", [P + "exc.BadPayload", P + "serializer.Serializer"]),          # backwards
+            "NoneAlgorithm ..> Signer": ("uses", [P + "signer.NoneAlgorithm", P + "signer.Signer"]),
+            "BadHeader --|> BadPayload": ("inherits", [P + "exc.BadHeader", P + "exc.BadPayload"]),
+        }
+        for line, (kind, expected) in cases.items():
+            with self.subTest(planted=line):
+                r = check(self.good + "    " + line + "\n", PACKAGE)
+                self.assertFalse(r["conforms"])
+                self.assertEqual(r["hallucinations"][kind], [expected])
+
+    def test_planted_omissions(self):
+        cases = {
+            "Serializer <|-- TimedSerializer": ("inherits", [P + "timed.TimedSerializer", P + "serializer.Serializer"]),   # generic base
+            "Signer <|-- TimestampSigner": ("inherits", [P + "timed.TimestampSigner", P + "signer.Signer"]),
+            "Serializer ..> Signer": ("uses", [P + "serializer.Serializer", P + "signer.Signer"]),
+            "URLSafeSerializerMixin ..> _CompactJSON": ("uses", [P + "url_safe.URLSafeSerializerMixin", P + "_json._CompactJSON"]),
+        }
+        for fragment, (kind, expected) in cases.items():
+            with self.subTest(removed=fragment):
+                kept = [l for l in self.good.splitlines() if fragment not in l]
+                self.assertEqual(len(kept), len(self.good.splitlines()) - 1)
+                # both ends stay drawn, so the missing link is inside the diagram's scope
+                ends = "".join(f"    class {name}\n" for name in fragment.replace("<|--", " ").replace("..>", " ").split())
+                r = check("\n".join(kept) + "\n" + ends, PACKAGE)
+                self.assertFalse(r["conforms"])
+                self.assertEqual([o["edge"] for o in r["omissions"][kind]], [expected])
+                self.assertTrue(r["omissions"][kind][0]["at"].startswith("itsdangerous/"))
+
+
+CACHETOOLS = ROOT / ".external" / "cachetools" / "src" / "cachetools"
+
+
+@unittest.skipUnless(CACHETOOLS.exists(), "cachetools is not fetched")
+class Cachetools(unittest.TestCase):
+    """The first drafts from Run 5, kept as drawn. They gave 17 false alarms before the fixes."""
+
+    def test_first_draft_class_diagram(self):
+        r = check((FIXTURES / "cachetools.classes.first-draft.mmd").read_text(encoding="utf-8"), CACHETOOLS)
+        self.assertTrue(r["conforms"], r)
+        self.assertEqual((r["coverage"]["drawn"], r["coverage"]["total"]), (15, 15))
+
+    def test_first_draft_module_diagram(self):
+        r = check((FIXTURES / "cachetools.modules.first-draft.mmd").read_text(encoding="utf-8"), CACHETOOLS)
+        self.assertTrue(r["conforms"], r)
+        self.assertEqual(r["coverage"]["not_drawn"], [])
+
+    def test_planted_errors_still_caught(self):
+        good = (FIXTURES / "cachetools.classes.first-draft.mmd").read_text(encoding="utf-8")
+        r = check(good + "    TTLCache <|-- LRUCache\n    FIFOCache ..> _Link\n    class Evictor\n", CACHETOOLS)
+        self.assertEqual(r["hallucinations"]["classes"], ["Evictor"])
+        self.assertEqual(len(r["hallucinations"]["inherits"]), 1)
+        self.assertEqual(len(r["hallucinations"]["uses"]), 1)
+        kept = "\n".join(l for l in good.splitlines() if "TTLCache ..> _Link" not in l) + "\n    class _Link\n"
+        self.assertEqual([o["edge"][1] for o in check(kept, CACHETOOLS)["omissions"]["uses"]], ["cachetools.TTLCache._Link"])
+
+
+if __name__ == "__main__":
+    unittest.main()

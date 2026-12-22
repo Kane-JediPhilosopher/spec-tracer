@@ -1,0 +1,19 @@
+%% Modules of src/spectracer and which imports which. Drawn by Claude; checked by Spec Tracer itself.
+flowchart LR
+    spectracer
+    check --> extract
+    check --> mermaid
+    check --> modules
+    check --> behaviour
+    behaviour --> extract
+    modules --> extract
+    metrics --> extract
+    metrics --> modules
+    summary --> extract
+    summary --> modules
+    summary --> behaviour
+    report --> check
+    report --> mermaid
+    report --> metrics
+    report --> summary
+    report --> behaviour

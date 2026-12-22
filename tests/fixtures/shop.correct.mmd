@@ -1,0 +1,8 @@
+classDiagram
+    %% Hand-written, correct picture of the main shop classes.
+    class Order
+    class AuditLog
+    PaymentGateway <|-- CardGateway
+    OrderService ..> PaymentGateway : charges through
+    OrderService ..> Order
+    OrderService ..> AuditLog

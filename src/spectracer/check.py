@@ -1,0 +1,227 @@
+"""Check a Mermaid diagram against a Python package.
+
+Two kinds of diagram are checked: class diagrams (classes, inheritance, "uses")
+and module diagrams (modules and their imports).
+
+Python only prepares the two sets of facts. The verdict comes from the Lean
+program spectracer-check, whose check is proved equivalent to the definition
+of conformance (see lean/SpecTracer/Structure.lean). The Lean program compares
+named things and two kinds of link, so a module diagram is sent to it as things
+with one kind of link.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from .extract import extract
+from .behaviour import START, state_machines
+from .mermaid import ClassDiagram, DiagramError, ModuleDiagram, StateDiagram, parse
+from .modules import extract_modules
+
+_DEFAULT_CHECKER = Path(__file__).resolve().parents[2] / "lean" / ".lake" / "build" / "bin" / "spectracer-check"
+
+
+class AmbiguousName(ValueError):
+    pass
+
+
+class SubjectNotFound(ValueError):
+    pass
+
+
+def _checker_path() -> Path:
+    path = Path(os.environ.get("SPECTRACER_CHECK", _DEFAULT_CHECKER))
+    if not path.exists():
+        raise FileNotFoundError(f"Lean checker not found at {path}; build it with 'lake build' in the lean/ directory")
+    return path
+
+
+def _lean(payload: dict) -> dict:
+    done = subprocess.run([str(_checker_path())], input=json.dumps(payload), capture_output=True, text=True)
+    if done.returncode not in (0, 1):
+        raise RuntimeError(f"Lean checker failed: {done.stderr.strip()}")
+    return json.loads(done.stdout)
+
+
+def _binder(kind: str, by_name: dict[str, list[str]]):
+    def bind(name: str) -> str:
+        ids = by_name.get(name, [])
+        if len(ids) > 1:
+            raise AmbiguousName(f"diagram {kind} {name!r} matches several in the code: {', '.join(ids)}")
+        return ids[0] if ids else name   # an unbound name is left as written and will be reported
+    return bind
+
+
+def _coverage(drawn: list[str], in_code: list[str]) -> dict:
+    present = set(in_code)
+    return {
+        "drawn": len([d for d in set(drawn) if d in present]),
+        "total": len(present),
+        "not_drawn": sorted(present - set(drawn)),
+    }
+
+
+def check(diagram_text: str, package_dir: str | Path, uses: str | None = None) -> dict:
+    """uses: "all" (the default) counts a class as using another when it names it in an
+    annotation or anywhere in its body; "annotations" goes back to annotations only, the
+    rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default."""
+    diagram = parse(diagram_text)
+    if isinstance(diagram, ModuleDiagram):
+        return _check_modules(diagram, package_dir)
+    if isinstance(diagram, StateDiagram):
+        return _check_states(diagram, package_dir)
+    uses = uses or os.environ.get("SPECTRACER_USES", "all")
+    if uses not in ("all", "annotations"):
+        raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
+    return _check_classes(diagram, package_dir, uses)
+
+
+def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all") -> dict:
+    facts = extract(package_dir)
+    if uses == "annotations":
+        facts["uses"] = [e for e in facts["uses"] if e["via"] == "annotation"]
+    by_name: dict[str, list[str]] = {}
+    for cls in facts["classes"]:
+        by_name.setdefault(cls["name"], []).append(cls["id"])
+    bind = _binder("class", by_name)
+    bound = {name: bind(name) for name in diagram.classes}
+    drawn_uses = [[bound[a], bound[b]] for a, b in diagram.uses]
+    payload = {
+        "diagram": {
+            "classes": [bound[c] for c in diagram.classes],
+            "inherits": [[bound[a], bound[b]] for a, b in diagram.inherits],
+            "uses": [[bound[a], bound[b]] for a, b in diagram.uses],
+        },
+        "code": {
+            "classes": [c["id"] for c in facts["classes"]],
+            "inherits": [[e["from"], e["to"]] for e in facts["inherits"] if e["internal"]],
+            # a link to the class's own ancestor is optional: it counts only if the diagram draws it
+            "uses": [[e["from"], e["to"]] for e in facts["uses"]
+                     if not e.get("redundant") or [e["from"], e["to"]] in drawn_uses],
+        },
+    }
+    findings = _lean(payload)
+
+    drawn = set(payload["diagram"]["classes"])
+    where = {(e["from"], e["to"]): f'{e["file"]}:{e["line"]}' for e in facts["inherits"] + facts["uses"]}
+    return {
+        "kind": "class",
+        "uses_rule": uses,
+        "conforms": findings["conforms"],
+        "decided_by": "lean",
+        "hallucinations": {
+            "classes": findings["hallucinatedClasses"],
+            "inherits": findings["hallucinatedInherits"],
+            "uses": findings["hallucinatedUses"],
+        },
+        "omissions": {
+            "inherits": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedInherits"]],
+            "uses": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedUses"]],
+        },
+        # Names the extractor could not resolve on a drawn class: an omission may hide here.
+        "unknown": [u for u in facts["unknown"] if u["from"] in drawn],
+        "unchecked_labels": diagram.unchecked_labels,
+        "coverage": _coverage(payload["diagram"]["classes"], payload["code"]["classes"]),
+    }
+
+
+def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
+    facts = extract_modules(package_dir)
+    ids = [m["id"] for m in facts["modules"]]
+    by_name: dict[str, list[str]] = {}
+    for module in ids:
+        by_name.setdefault(module.split(".")[-1], []).append(module)
+    bind = _binder("module", by_name)
+    bound = {n: diagram.full_names[n] if n in diagram.full_names else bind(n) for n in diagram.nodes}
+    payload = {
+        "diagram": {"classes": [bound[n] for n in diagram.nodes], "inherits": [], "uses": [[bound[a], bound[b]] for a, b in diagram.imports]},
+        "code": {"classes": ids, "inherits": [], "uses": [[e["from"], e["to"]] for e in facts["imports"]]},
+    }
+    findings = _lean(payload)
+    where = {(e["from"], e["to"]): f'{e["file"]}:{e["line"]}' for e in facts["imports"]}
+    return {
+        "kind": "module",
+        "conforms": findings["conforms"],
+        "decided_by": "lean",
+        "hallucinations": {"modules": findings["hallucinatedClasses"], "imports": findings["hallucinatedUses"]},
+        "omissions": {"imports": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedUses"]]},
+        "unknown": [],
+        "unchecked_labels": diagram.unchecked_labels,
+        "coverage": _coverage(payload["diagram"]["classes"], ids),
+    }
+
+
+def _check_states(diagram: StateDiagram, package_dir: str | Path) -> dict:
+    """States stand in for classes, transitions for "uses" links, and the start marker is
+    one more state. A one-word label is sent as a link from the transition to the method."""
+    if not diagram.subject or "." not in diagram.subject:
+        raise SubjectNotFound("a state diagram must name its subject in a title block, as 'title: Class.field'")
+    class_name, _, field = diagram.subject.rpartition(".")
+    machines = [m for m in state_machines(package_dir)
+                if m["field"] == field and (m["class"] == class_name or m["class"].split(".")[-1] == class_name)]
+    if len(machines) != 1:
+        raise SubjectNotFound(f"{len(machines)} state fields in the code match {diagram.subject!r}")
+    machine = machines[0]
+    arrow = lambda a, b: f"{a} --> {b}"
+    drawn_start = [START] if diagram.initial else []
+    payload = {
+        "diagram": {
+            "classes": diagram.states + drawn_start,
+            "uses": [list(t) for t in diagram.transitions] + [[START, s] for s in diagram.initial],
+            "inherits": [[arrow(l["from"], l["to"]), l["label"]] for l in diagram.method_labels],
+        },
+        "code": {
+            "classes": machine["states"] + [START],
+            "uses": sorted({(t["from"], t["to"]) for t in machine["transitions"]}) + [(START, s) for s in machine["initial"]],
+            "inherits": [[arrow(t["from"], t["to"]), t["method"]] for t in machine["transitions"]],
+        },
+    }
+    payload["code"]["uses"] = [list(e) for e in payload["code"]["uses"]]
+    findings = _lean(payload)
+    made_by: dict[tuple, list] = {}
+    for t in machine["transitions"]:
+        made_by.setdefault((t["from"], t["to"]), []).append(t)
+    omitted = []
+    for edge in findings["omittedUses"]:
+        makers = made_by.get(tuple(edge), [])
+        omitted.append({"edge": edge, "at": f'{makers[0]["file"]}:{makers[0]["line"]}' if makers else f'{machine["file"]}:{machine["line"]}',
+                        "by": sorted({t["method"] for t in makers}) or ["__init__"]})
+    return {
+        "kind": "state",
+        "subject": {"class": machine["class"], "field": machine["field"], "enum": machine["enum"]},
+        "conforms": findings["conforms"],
+        "decided_by": "lean",
+        "hallucinations": {
+            "states": findings["hallucinatedClasses"],
+            "transitions": findings["hallucinatedUses"],
+            "labels": findings["hallucinatedInherits"],
+        },
+        "omissions": {"transitions": omitted},
+        "unknown": [{"from": machine["class"], **u} for u in machine["unknown"]],
+        "unchecked_labels": diagram.unchecked_labels,
+        "coverage": _coverage(diagram.states, machine["states"]),
+        "code_transitions": machine["transitions"],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 2:
+        print("usage: python -m spectracer.check <diagram.mmd> <package-directory>", file=sys.stderr)
+        return 2
+    try:
+        result = check(Path(argv[0]).read_text(encoding="utf-8"), argv[1])
+    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError) as error:
+        print(f"spectracer: {error}", file=sys.stderr)
+        return 2
+    json.dump(result, sys.stdout, indent=2)
+    print()
+    return 0 if result["conforms"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

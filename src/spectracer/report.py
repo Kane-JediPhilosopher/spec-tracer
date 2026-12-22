@@ -1,0 +1,127 @@
+"""Render a check result as a Markdown report for a person to review."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from .behaviour import slice_field
+from .check import AmbiguousName, SubjectNotFound, check
+from .mermaid import DiagramError
+from .metrics import package_metrics
+from .summary import checkability
+
+_WORDS = {"inherits": "inherits from", "uses": "uses", "imports": "imports", "transitions": "-->", "labels": "is made by"}
+_THINGS = {"class": "classes", "module": "modules", "state": "states"}
+_ONE = {"classes": "class", "modules": "module", "states": "state"}
+
+
+def _edge(kind: str, edge: list[str]) -> str:
+    return f"{edge[0]} {_WORDS[kind]} {edge[1]}"
+
+
+def render(result: dict, diagram_text: str, title: str, package_dir: str | Path | None = None) -> str:
+    things = _THINGS[result["kind"]]
+    lines = [f"# Spec Tracer report: {title}", ""]
+    verdict = "conforms" if result["conforms"] else "does not conform"
+    lines += [
+        f"**Verdict:** the diagram **{verdict}** to the code (decided by the Lean checker).",
+        "",
+        "**Label: statically checked.** Each drawn element was compared with facts read from the code by a "
+        "deterministic extractor. Nothing here is proved about how the code runs. Arrow labels are not checked.",
+        "",
+    ]
+    if result["kind"] == "state":
+        lines[4] = ("**Label: statically checked.** Each drawn state and transition was compared with the transitions a "
+                    "deterministic analysis found the methods can make. That analysis may allow a transition that never "
+                    "happens; it is not a proof about how the code runs. Free-text labels are not checked.")
+        s = result["subject"]
+        lines += [f"**Subject:** field `{s['field']}` of `{s['class']}`, whose values come from `{s['enum']}`.", ""]
+    lines += ["## Diagram", "", "~~~mermaid", diagram_text.strip(), "~~~", ""]
+
+    cov = result["coverage"]
+    lines += ["## Coverage", "", f"{cov['drawn']} of {cov['total']} {things} drawn."]
+    if cov["not_drawn"]:
+        lines += ["", "Not drawn, so not checked:"] + [f"- {name}" for name in cov["not_drawn"]]
+    lines.append("")
+
+    lines += ["## In the diagram, not in the code", ""]
+    wrong = [f"- {_ONE[kind] if kind in _ONE else 'link'}: {item if isinstance(item, str) else _edge(kind, item)}"
+             for kind, items in result["hallucinations"].items() for item in items]
+    lines += wrong or ["None."]
+    lines.append("")
+
+    lines += ["## In the code, not in the diagram", "", "Only links between drawn elements are listed."] if result["omissions"] else []
+    missing = [f"- {_edge(kind, item['edge'])}{' by ' + ', '.join(item['by']) if 'by' in item else ''} ({item['at']})"
+               for kind, items in result["omissions"].items() for item in items]
+    lines += [""] + (missing or ["None."]) + [""]
+
+    lines += ["## Unknown", "", "Names on drawn elements that the extractor could not resolve. A link may be hiding here."]
+    lines += [""] + ([f"- {u['from']}: {u['kind']} {u['text']!r} ({u['file']}:{u['line']})" for u in result["unknown"]] or ["None."]) + [""]
+    if result["kind"] == "state" and result["unknown"]:
+        lines += ["Because of the items above, the list of transitions the code allows may be incomplete.", ""]
+
+    lines += ["## Unchecked labels", ""]
+    lines += [f"- {l['from']} to {l['to']}: \"{l['label']}\" (diagram line {l['line']}) — unverified" for l in result["unchecked_labels"]] or ["None."]
+    lines.append("")
+
+    if result["kind"] == "state":
+        lines += ["## Transitions the code allows", "", "| From | To | Method | Where |", "|---|---|---|---|"]
+        lines += [f"| {t['from']} | {t['to']} | {t['method']} | {t['file']}:{t['line']} |" for t in result["code_transitions"]]
+        lines.append("")
+        if package_dir is not None:
+            cut = slice_field(package_dir, result["subject"]["class"], result["subject"]["field"])
+            lines += ["## Code that can affect this field", "",
+                      f"From `{cut['file']}`. Only the writes, the tests that guard them and what those depend on are shown.", "",
+                      "~~~text", cut["text"], "~~~", ""]
+            if cut["also_depends_on_fields"]:
+                lines += [f"The guards also read: {', '.join(cut['also_depends_on_fields'])}.", ""]
+        return "\n".join(lines)
+    if package_dir is not None:
+        s = checkability(package_dir)
+        pct = lambda v: "n/a" if v is None else f"{round(v * 100)}%"
+        lines += [
+            "## How much of this package is checkable", "",
+            f"- {s['modules']} modules, {s['lines']} lines, {s['classes']} classes, {s['functions']} functions",
+            f"- {s['classes_with_links']} of {s['classes']} classes have at least one link to another class in the package",
+            f"- {pct(s['parameters_annotated_share'])} of parameters carry a type annotation (annotations are one of the two sources of \"uses\" links)",
+            f"- {pct(s['calls_resolved_share'])} of call sites could be resolved to a target ({s['call_sites']['unresolved']} could not)",
+            f"- {s['unresolved_names']} names in annotations or base classes could not be resolved",
+            f"- {len(s['state_fields'])} state fields found" + "".join(f"; {m['class'].split('.')[-1]}.{m['field']} ({m['states']} states)" for m in s["state_fields"]),
+            "",
+        ]
+        m = package_metrics(package_dir)[things]
+        lines += ["## Coupling", "", "Values only; no thresholds are applied.", "",
+                  f"- Propagation cost: {m['propagation_cost']}",
+                  f"- Dependency cycles: {'; '.join(', '.join(c) for c in m['cycles']) or 'none'}", "",
+                  f"| {_ONE[things].capitalize()} | In | Out | Instability |", "|---|---|---|---|"]
+        lines += [f"| {name} | {v['in']} | {v['out']} | {'n/a' if v['instability'] is None else v['instability']} |" for name, v in m["nodes"].items()]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    out = None
+    if "-o" in argv:
+        i = argv.index("-o")
+        out = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    if len(argv) != 2:
+        print("usage: python -m spectracer.report <diagram.mmd> <package-directory> [-o report.md]", file=sys.stderr)
+        return 2
+    try:
+        text = Path(argv[0]).read_text(encoding="utf-8")
+        result = check(text, argv[1])
+    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError) as error:
+        print(f"spectracer: {error}", file=sys.stderr)
+        return 2
+    report = render(result, text, Path(argv[0]).name, argv[1])
+    if out:
+        Path(out).write_text(report, encoding="utf-8")
+    else:
+        print(report)
+    return 0 if result["conforms"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,79 @@
+# CONTEXT — Spec Tracer
+
+## Overview
+- **Project:** Spec Tracer. A framework/agent that checks whether a Python codebase matches higher-level representations of it (mainly LLM-drawn UML diagrams, secondarily a spec list) using deterministic checks and Lean, and that also produces documentation.
+- **Repo:** local git repository "Spec Tracer", branch `main`, no commits as of 2026-12-21.
+- **Environment:** Windows machine, worked on through WSL2 (Linux). Python 3.12.3. No Lean toolchain found and `jq` not installed (checked 2026-12-21).
+- **Tools:** Claude Code with two project skills (`glossary`, `masterfile-review`) and hooks in `.claude/settings.json` (`.claude/hooks/review_reminder.py` plus the glossary reminder).
+- **Data location:** none yet.
+- **Masterfiles:** `docs/PLAN.md`, `docs/REQUIREMENTS.md`, `docs/VALIDATION.md`, `docs/Run Log.md`, `docs/REMINDERS.md`, and this file.
+
+## Standing rules (User, 2026-12-21, from the masterfile handoff)
+- Never record a decision the user didn't make; Claude's proposals stay provisional until the user accepts them.
+- Logs are append-only. Fix mistakes with a dated correction line, never by editing old entries or numbers.
+- Write acceptance criteria (the "bar") before looking at results.
+- Record results and the user's decisions without asking. Ask only about new direction: approaches, targets, scope, data/privacy rules.
+- Check today's date before dating anything. Say who decided each thing.
+- Keep sensitive data (personal data, secrets, raw samples) out of docs: summary numbers only.
+- Read `docs/REMINDERS.md` at the start of each session and tell the user what's due.
+- Keep replies brief and plain. Report failures as plainly as successes; don't overclaim.
+- Commit or push only when the user asks.
+
+## Log
+- 2026-12-21 — Project proposed: a framework/agent using UML diagrams and Lean to verify a codebase against higher-level representations, mainly AI-generated UML diagrams, secondarily a spec list — User
+- 2026-12-21 — LLM-drawn diagrams are to be verified through deterministic code (PlantUML/Mermaid) and Lean (stated as a hope) — User
+- 2026-12-21 — Target language is Python — User
+- 2026-12-21 — Interim idea raised: have an LLM replicate the codebase in Rust and verify that; noted as not feasible for large enterprise codebases. Not decided — User
+- 2026-12-21 — Leaning toward behaviour; structure seen as low-hanging fruit. A leaning, not a decision — User
+- 2026-12-21 — Handling of omissions left open ("not sure how to handle this at the moment") — User
+- 2026-12-21 — Running glossary requested as a skill triggered by a hook each turn; built — User (request), Claude (built)
+- 2026-12-21 — Survey of Python tooling done; notes in PLAN, nothing decided — Claude
+- 2026-12-21 — Leaning: recorded-run behaviour checks could be left to human review because end-to-end runs are costly at system scale; LLMs could infer behaviour from code. A leaning, not a decision — User
+- 2026-12-21 — The framework is to have documentation abilities — User
+- 2026-12-21 — Glossary corrected: a brief glossary at the end of every reply, esoteric terms only. Skill and hook rewritten; `GLOSSARY.md` kept as a seed list, no longer updated each turn — User (decision), Claude (rewrite)
+- 2026-12-21 — The documentation capabilities are to include a separate glossary. Claude's reading of what that means is provisional (R-D2a) — User
+- 2026-12-21 — Masterfile system adopted from the licence-plate project's handoff file: six masterfiles, the masterfile-review skill, reminder hooks and standing rules — User
+- 2026-12-21 — Reminder hook adjusted for this project: result-sign words added (violations, hallucinations, omissions, false alarms, counterexample, verdict, proved, passed, failed); key-file patterns unchanged because no framework code exists yet — Claude
+- 2026-12-21 — Design proposals recorded in PLAN as provisional (deterministic pipeline, three tiers, claim labels, omission policy, avoiding the Rust route). None accepted — Claude
+- 2026-12-21 — Found: `.claude/` was created mid-session; the glossary hook fired from the following turn but kept serving its first wording after the file changed. Needs `/hooks` or a restart — Claude
+- 2026-12-21 — Proof tier: direct Python-to-Lean; the Rust route is dropped (PLAN Q1) — User
+- 2026-12-21 — Build structure first, then behaviour, using LLM inference with cited code locations checked deterministically (PLAN Q2, A3) — User
+- 2026-12-21 — Omission policy accepted as Claude suggested: "closed inside, open outside", reported as match / hallucination / omission (PLAN Q3) — User
+- 2026-12-21 — Leaving recorded-run checks to human review is marked tentative (PLAN Q5) — User
+- 2026-12-21 — Notation: leans "ideally both" Mermaid and PlantUML; not final (PLAN Q4) — User
+- 2026-12-21 — Idea raised in discussion: compare Claude with smaller LLM cores (Inkling 2 Mini/Small, a Nemotron model). Not decided — User
+- 2026-12-21 — Two workflows raised: W1 existing code → LLM-drawn UML → check; W2 specs → LLM-written code and UML → check. Under discussion, not decided — User
+- 2026-12-21 — Cover both code-first and design-first and record the order used; checking tests against diagrams logged for v2 — User
+- 2026-12-21 — Leaning: start evals with small/mid-sized repos, preferably with documentation and UML diagrams. Not final — User
+- 2026-12-21 — Called Claude's eval-material proposal "all good suggestions" (three kinds of material, selection rules); read as acceptance in principle — User
+- 2026-12-21 — Raised scaling by treating small codebases as components, component-first and bottom-up; under discussion — User
+- 2026-12-21 — Stick with Lean for the proof tier; Dafny not incorporated — User
+- 2026-12-21 — Go-ahead for the Archify hands-on test; asked Claude to look into why Dafny outscored Lean in the vericoding benchmark — User
+- 2026-12-21 — Run 1 done: Archify's evidence check verifies that cited files and lines exist, not that they support the claim (Run Log) — Claude
+- 2026-12-21 — PLAN consolidated at the user's request: "Agreed design" section separates decisions, leanings and unaccepted proposals; earlier proposed design kept as superseded — Claude
+- 2026-12-21 — Confirmed Claude's reading of the separate glossary (R-D2a, PLAN Q6) — User
+- 2026-12-21 — Thinking of an agentic skill that parses user requirements into a predefined template or standardizes provided spec sheets (R-D3, not final) — User
+- 2026-12-21 — Claude's suggested defaults for Q4, Q11, Q12, scaling, metrics, targets, model comparison, GUI and stack recorded in PLAN as provisional — Claude
+- 2026-12-21 — "Everything's accepted": all of Claude's suggested defaults (Q4, Q11, Q12, spec skill design, scaling, metrics, fixture targets, model comparison, no GUI, Python + Lean stack) — User
+- 2026-12-21 — First slice built: structural extractor and one fixture, 6 tests passing. No pytest on this machine, so tests use unittest — Claude
+- 2026-12-21 — Approved installing the Lean toolchain — User
+- 2026-12-21 — Lean 4.37.1 installed with elan (PATH not modified). Run 2: class-diagram structure check works end to end and meets its bar; verdict computed in Lean with a proved checker — Claude
+- 2026-12-21 — Wants diagram coverage expanded to be as comprehensive as possible, maybe all supported PlantUML diagrams (R-V17; extent not final). Asked whether lark is a good default — User
+- 2026-12-22 — New session: glossary hook now serves the end-of-reply wording; review reminder fired at session start and on prompt — Claude
+- 2026-12-22 — Asked whether scope can widen to C++, Java, JavaScript and other languages (PLAN Q18). Not decided — User
+- 2026-12-22 — Agreed on all points for other languages (PLAN Q18, R-S6 update): language-neutral facts and checker now, finish Python behaviour first, TypeScript or Java second, proof tier Python-only — User
+- 2026-12-22 — Said the architecture still feels confusing, especially what Spec Tracer adds for code-only projects and what Lean achieves; Claude to explain — User
+- 2026-12-22 — Would like to integrate Archify to acknowledge their work; unsure about its efficiency. Under discussion, R-V13 unchanged — User
+- 2026-12-22 — Accepted coverage reporting (R-V18) and derived descriptive docs (R-D4); agreed functional spec items are a gap — User
+- 2026-12-22 — Wants a coupling analyzer based on established SE metrics (R-V19); asked for a survey. Survey done, notes in PLAN, nothing decided — User (request), Claude (survey)
+- 2026-12-22 — Accepted Claude's suggested coupling metrics (R-V19 update) — User
+- 2026-12-22 — Proposal plus check accepted for behaviour inference; test-run evidence stays optional because not every cloned repo can be run (R-V20) — User
+- 2026-12-22 — Add program slicing to Spec Tracer (R-V21) — User
+- 2026-12-22 — Go with lark (Q17). Accepted all of today's proposals (list in PLAN, "Decisions of 2026-12-22, late session"). Execute unblocked work, queue the rest — User
+- 2026-12-22 — Apply Spec Tracer's ideas to this project as it goes; keep intermediate UML diagrams reviewable (R-W3) — User
+- 2026-12-22 — Run 3 done: lark parser, module diagrams, import and call facts, coupling metrics, Markdown report, self-check, first real repo. Bar missed on one item (2 of 20 old tests had to be edited). Real repo exposed 5 false alarms, fixed by widening "uses" and reading generic bases; that widening is Claude's change, awaiting the user's confirmation — Claude
+- 2026-12-22 — Run 4 done: effect summary, slicing, state-diagram check, Lean theorem `same_runs`; bar met on fixtures. Run 5 done: second real repo untuned gave 17 false alarms of 17 on the class diagram (module diagram correct); two causes fixed after recording. 82 tests pass. README added with credit to Archify — Claude
+- 2026-12-22 — Backlog: select the MITNC-1.0 licence when the GitHub repo is created (R-W4) — User
+- 2026-12-22 — Approved the widened "uses" rule, to be kept reversible; `GLOSSARY.md` stays (Q7) — User
+- 2026-12-22 — Added the switch back to the old "uses" rule (`uses="annotations"`), with a test — Claude
+- 2026-12-22 — "All approved": Q16 default (checkable diagram types only; others rejected), Q10 (all five handoff practices), fixes 1 to 3, and a first commit now — User

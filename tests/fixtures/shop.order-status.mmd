@@ -1,0 +1,11 @@
+---
+title: Order.status
+---
+stateDiagram-v2
+    %% Hand-written from reading the guards in shop/models.py.
+    [*] --> NEW
+    NEW --> PAID : pay
+    PAID --> SHIPPED : ship
+    NEW --> CANCELLED : cancel
+    PAID --> CANCELLED : cancel
+    CANCELLED --> CANCELLED : cancel

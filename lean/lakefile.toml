@@ -1,0 +1,9 @@
+name = "spectracer"
+defaultTargets = ["spectracer-check"]
+
+[[lean_lib]]
+name = "SpecTracer"
+
+[[lean_exe]]
+name = "spectracer-check"
+root = "Main"

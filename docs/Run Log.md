@@ -1,0 +1,202 @@
+# Run Log — Spec Tracer
+
+Every experiment, in order. Append-only: corrections are new dated lines, never edits to old entries or numbers.
+
+Each run is one dated section with:
+- **Change under test** (and the baseline it is compared with)
+- **Bar** (acceptance criteria, written before the results)
+- **Settings** (model, data split, machine, versions)
+- **Results** (table)
+- **Verdict** against the bar
+- **Notes**
+
+---
+
+## 2026-12-22 — Run 5: second real repo, checked with no changes to the tool
+
+**Change under test:** none. The structure check as it stands after Run 3 and Run 4, on a repo it has never been run on. Baseline: Run 3's first run on itsdangerous (5 findings, all checker errors).
+
+**Bar (written 2026-12-22, before the repo is fetched):**
+- Repo: cachetools, a tagged release, licence recorded and commit pinned before use.
+- The extractor finishes without error.
+- Claude draws a class diagram and a module diagram from reading class lines, imports and signatures, before running the check.
+- The check is run once, with no change to any Spec Tracer code. Every finding is read against the cited line and classed as a true finding (the diagram was wrong) or a checker error. Both counts are recorded as they come. The checker-error count is the result; no target is set, since this is the first measurement that is not tuned.
+- Nothing in `src/` or `lean/` is edited until the results are recorded.
+
+**Settings:** as Run 4. Repo: cachetools 5.5.2, github.com/tkem/cachetools, tag commit c403f9f4185e58090b904c1915345b9ba46d5a08, MIT; 4 modules, 1,073 lines.
+
+**Results (2026-12-22; one run, no Spec Tracer code changed before this was written):**
+
+| Diagram (first draft) | Findings | Judged by hand |
+|---|---|---|
+| Classes: 13 classes named, 9 inheritance links, 4 "uses" links | 17: 3 classes and 3 "uses" links reported as not in the code; 11 "uses" links reported as missing | **0 true, 17 checker errors**, from two causes. (1) Classes defined inside another class (`_Timer`, `_Link`, `_Item`) are not extracted, so the 3 classes and their 3 links were wrongly called invented. (2) All 11 "missing" links are a subclass naming its own ancestor, as in `Cache.__init__(self, ...)`; the inheritance arrow already shows that dependency |
+| Modules: 4 modules, 4 imports | 0 | Correct: the 4 imports were confirmed by reading the import lines; 4 of 4 modules drawn |
+
+- The extractor finished without error. Coverage was reported as "12 of 12 classes", which is wrong: there are 15 with the nested ones.
+- Checkability summary: 0% of parameters annotated, 51% of call sites resolved, no state fields.
+
+**Verdict:** on a second real repo with no tuning, the class check gave 17 false alarms out of 17 findings; the module check was right. The class-diagram check is not yet reliable on code it has not been adjusted for. Two real repos, two rounds of extractor faults (four distinct causes so far).
+
+**Notes:**
+- The second cause comes from Claude's own Run 3 change (counting references in the body as "uses").
+- One drawer, one judge. Claude drew the diagram and judged the findings.
+- 2026-12-22, after the results above were recorded: both causes fixed. Classes inside classes are now extracted (named Outer.Inner); a reference from a class to its own ancestor is marked redundant and counts only if the diagram draws it; in `Outer.Inner` the leading `Outer` is no longer read as a use of Outer. The unchanged first-draft class diagram then conforms, 15 of 15 classes. 9 tests added (82 in total, all passing). cachetools is development data from here on; the next untuned measurement needs a third repo.
+
+---
+
+## 2026-12-22 — Run 4: behaviour stage, first version (effect summary, slicing, state-diagram check)
+
+**Change under test:** (a) effect summary per method; (b) detection of state fields and extraction of the transitions the code allows, by following guards; (c) slicing around a state field; (d) a Mermaid state-diagram subset and its check, verdict from Lean; (e) a Lean theorem relating a conforming diagram to the runs the extracted transitions allow. Baseline: none for behaviour.
+
+**Bar (written 2026-12-22, before any of this code exists):**
+- (a) On the shop fixture's `Order`, the fields each method reads and writes equal a list written by hand in the test.
+- (b) `Order.status` is found as a state field with its enum's members as states and its initial state; the extracted transitions, each with the method that makes it, equal a list written by hand from reading the guards. On a new purpose-written fixture: conditions joined by and/or/not, membership tests and if/elif chains give the hand-listed transitions; a write whose value cannot be read off the code, and a write from outside the class, are both reported under "unknown" and never passed silently.
+- (c) The slice for `Order.status` lists exactly the hand-listed lines: each writer's guard and write, and nothing unrelated.
+- (d) A correct state diagram passes with no findings. Planted errors are all caught: a transition the code does not allow, an invented state, a real transition labelled with the wrong method, a wrong initial state. A transition removed between two drawn states is reported as an omission with file, line and method. A state left out entirely is not reported, and lowers coverage. Unsupported syntax is rejected with a line number.
+- (e) The theorem compiles with no `sorry` and depends only on Lean's standard axioms. The verdict in (d) is computed by the Lean program.
+
+**Settings:** as Run 3.
+
+**Results (2026-12-22; 73 tests in total, all passing, about 60 to 95 s; 21 of them new for this run):**
+
+| Bar item | Outcome | Met? |
+|---|---|---|
+| (a) Effect summary | `Order`: reads and writes of all four methods equal the hand list. A call `self.m()` is not counted as a field read; `self.items.append()` is listed as a call on a field | Yes |
+| (b) State fields and transitions | `Order.status`: 4 states, initial NEW, 5 transitions with methods, equal to the hand list. `Ticket.phase` (new fixture; or, and, not, not in, if/elif/else, private helper): 9 of 9, no extras. `Door.lock`: the unreadable write and the outside write are both under "unknown" | Yes |
+| (c) Slice | `Order.status`: exactly the 15 hand-listed lines | Yes |
+| (d) State-diagram check | Two correct diagrams pass with no findings. Planted errors caught: disallowed transition (2 cases), invented state, wrong method label, wrong initial state: 5 of 5. Removed transition and removed initial arrow reported as omissions, the first with file, line and method. A state left out is not reported; coverage shows 3 of 4. Unsupported syntax rejected with a line number | Yes |
+| (e) Lean | `same_runs` compiles, no `sorry`, depends on no axioms. Verdicts come from the Lean program | Yes |
+
+**Verdict:** bar met on every item. All code behaved as the hand lists said on the first run; nothing was adjusted after seeing results.
+
+**Notes:**
+- Finding worth a reviewer's eye, from the fixture: `Order.cancel` refuses only SHIPPED, so the code allows cancelling an order that is already cancelled. The check reports CANCELLED → CANCELLED as an omission if the diagram leaves it out.
+- What the theorem says: if a state diagram conforms and draws every state the extracted transitions touch, the diagram and the extracted transitions allow exactly the same runs. It is about the extracted transitions, not the Python code itself; the extraction is unproved Python.
+- The state check reuses the Run 2 checker: states stand in for classes, transitions for "uses", the start marker is one more state, and a one-word label is sent as a link from the transition to the method.
+- Fixtures only, written by the same author as the analysis. No real repo has been checked for behaviour. The analysis over-approximates: it can list a transition that never happens (a test it does not understand narrows nothing), which would show up as a false omission.
+- Not handled: nested states, state held in more than one field, state kept in strings or booleans instead of an Enum, aliases of self.
+- The self-check failed once during this run, correctly: adding `behaviour.py` left the module diagram one module short (8 of 9), and `tests/test_self.py` flagged it until the diagram was redrawn.
+
+---
+
+## 2026-12-22 — Run 3: lark parser, module facts, coupling metrics, report, first real repo, self-check
+
+**Change under test:** (a) parser rebuilt on lark; (b) module, import, function and call facts; (c) coupling metrics; (d) Markdown report with coverage and a checkability summary; (e) the structure check run on a real repo not written by Claude; (f) Spec Tracer's own diagrams checked by its own checker. Baseline: Run 2.
+
+**Bar (written 2026-12-22, before any of this code exists):**
+- (a) All 20 Run 2 tests pass without being edited. Unsupported input is still rejected with a line number.
+- (b) On the shop fixture, the import edges between modules equal a list written by hand from reading the files. Calls that cannot be resolved are counted, not dropped.
+- (c) On a small hand-made graph, incoming and outgoing counts, instability, cycles and propagation cost equal values worked out by hand in the test.
+- (d) The report for a diagram with planted errors shows the diagram, every finding with file and line, the unknowns, the unchecked labels, a label for the check ("statically checked"), and coverage as "N of M classes drawn".
+- (e) Real repo (itsdangerous 2.2.0, BSD-3-Clause, pinned commit): the extractor finishes without error. Claude draws a class diagram from reading the code, before running the check. Every finding is then examined by hand and classed as a true finding or a checker error. This is a baseline measurement, so no target is set for the first-draft findings; the number of checker errors is the figure of interest (M-3). Planted errors on the corrected diagram (at least 4 hallucinations and 2 omissions) must all be caught.
+- (f) A module diagram and a class diagram of `src/spectracer`, drawn by Claude, are checked by the tool itself; findings on the first draft are recorded as they come, then fixed.
+
+**Settings:** Python 3.12.3, lark from PyPI, Lean 4.37.1, WSL2.
+
+**Results (2026-12-22; lark 1.3.1 in a project `.venv` made with uv; 52 tests, all passing, about 30 to 55 s):**
+
+| Bar item | Outcome | Met? |
+|---|---|---|
+| (a) 20 Run 2 tests pass unedited | 18 of 20 passed unedited. Two were edited: one asserted that any `flowchart` is rejected, which module diagrams now deliberately accept (changed to `sequenceDiagram`); one listed the exact "uses" links of the fixture and gained Order → Status after "uses" was widened (see e). Unsupported input is still rejected with a line number | **No**, as written |
+| (b) Import edges equal the hand list; unresolved calls counted | 5 of 5 edges, no extras. Calls from `OrderService.checkout` resolve to the three expected methods. Unresolved call sites are listed and counted | Yes |
+| (c) Metrics equal hand-worked values | Equal on the 4-node graph (in, out, instability, cycle, propagation cost 0.5) and on a chain | Yes |
+| (d) Report contents | Diagram, findings with file and line, unknowns, unchecked labels, "statically checked" label and "6 of 8 classes drawn" all present. First version printed "classe" for "class"; fixed | Yes |
+| (e) Real repo | Extractor finished without error on itsdangerous (8 modules, 1,199 lines, 18 classes). See the table below | Baseline taken |
+| (f) Self-check | Module diagram (8 modules, 12 imports) and class diagram (4 classes) of `src/spectracer` conformed on the first draft, no findings | Yes |
+
+Real repo, first draft (18 classes, 14 inheritance links, 6 "uses" links drawn by Claude before running the check):
+
+| Stage | Findings | Judged by hand |
+|---|---|---|
+| First run, extractor as in Run 2 | 5 reported as "in the diagram, not in the code" | **All 5 were checker errors, 0 true.** 4 inheritance links through a generic base (`Serializer[str]`) were not understood; 1 "uses" link made by assigning a class as a default value was invisible because only annotations were read. False alarms: 5 of 20 drawn links (25%) |
+| After fixing the extractor | 0 hallucinations, 10 omissions | **All 10 true**: links Claude's draft had missed (8 raise or catch an exception class, 1 constructs a class, 1 casts to one). Each cited line was read and confirmed |
+| Corrected diagram | 0 findings, 18 of 18 classes drawn, 0 unknowns | |
+| Planted errors on the corrected diagram | 6 hallucinations and 4 omissions | 10 of 10 caught, each naming the exact element |
+
+**Verdict:** bar met on (b), (c), (d), (f) and on the planted errors in (e). Bar missed on (a) as written. The headline for (e): on its first real code the Run 2 checker gave 5 false alarms out of 5 findings, so the 0% false-alarm result of Run 2 did not carry over to real code until the extractor was fixed.
+
+**Notes:**
+- Changes made by Claude because of (e), not decided by the user: generic bases are read as inheritance from the class before the brackets; "uses" now also includes references to a class in the body (construct, default value, raise, catch), recorded per link as `via: annotation` or `via: reference`; module-level names that are not classes (type variables, functions) no longer appear under "unknown".
+- The fixes were made after seeing these failures on this repo, so the clean result on itsdangerous is not independent evidence. A second real repo, checked without further changes, is needed for that.
+- Still one author for diagram, checker and tests. The first-draft diagram is kept as drawn in `tests/fixtures/real/itsdangerous.first-draft.mmd`.
+- Checkability figures: itsdangerous 75% of call sites resolved, 100% of parameters annotated; `src/spectracer` 34% of call sites resolved (mostly calls on values whose type is not declared), 0 of 4 classes linked. Spec Tracer's own code is the function-style case its class diagrams explain least; the module diagram carries it.
+- Coupling, modules: itsdangerous propagation cost 0.484, no cycles; `src/spectracer` 0.344, no cycles.
+- pip is not installed on this machine, so lark could not be installed the usual way; uv was present and was used to make `.venv`. Tests now run with `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`.
+- git clone onto the Windows drive failed, so itsdangerous was fetched as the 2.2.0 release archive into `.external/` (not tracked). The tests that need it are skipped when it is absent.
+
+---
+
+## 2026-12-21 — Run 2: first end-to-end structure check on the shop fixture
+
+**Change under test:** first version of the whole structure path (extractor → Mermaid class-diagram parser → Lean checker → verdict). Baseline: none earlier; Archify's Run 1 outcomes on the same kinds of planted error are the outside reference.
+
+**Bar (written 2026-12-21, before the checker exists; fixture targets set by the user the same day):**
+- A hand-written correct diagram of the fixture passes with no findings (M-3 = 0%).
+- Every planted false element is reported as a hallucination (M-1 = 100%): invented class, false inheritance arrow, false "uses" arrow, real arrow drawn in the wrong direction.
+- Every true link removed between classes the diagram still names is reported as an omission (M-2 = 100%).
+- A class left out entirely is not reported (open outside), and its links are not reported either.
+- Unresolved names touching a drawn class are surfaced as "unknown", not silently passed.
+- The verdict is computed by the Lean program, not by Python.
+
+**Settings:** Python 3.12.3, Lean toolchain as installed below, WSL2; fixture `tests/fixtures/shop` (8 classes).
+
+**Results (2026-12-21; Lean 4.37.1; one fixture; 20 tests, all passing, about 14 s):**
+
+| Bar item | Cases | Outcome |
+|---|---|---|
+| Correct diagram passes (M-3) | 1 diagram, 5 classes, 4 links | No findings: 0 false alarms |
+| Planted hallucinations caught (M-1) | invented class; false inheritance; false "uses"; real "uses" drawn backwards; inheritance drawn backwards | 5 of 5 reported, each naming the exact element |
+| Planted omissions caught (M-2) | removed "uses" link; removed inheritance link (both ends still drawn) | 2 of 2 reported, with file and line |
+| Class left out entirely | AuditLog and its link removed | Not reported, as intended |
+| Unknowns surfaced | drawn class with an unresolvable annotation | Listed under "unknown"; none listed when the class is not drawn |
+| Verdict computed by Lean | all of the above | Yes; Python only prepares facts and calls the Lean program |
+
+- Lean proof: `check_clean_iff` (the check reports nothing exactly when the diagram conforms, both directions) compiles with no `sorry`; it depends only on Lean's three standard axioms.
+- Strict parser: unsupported arrows, class member blocks and non-class diagrams are rejected with a line number.
+
+**Verdict against the bar:** met on every item.
+
+**Notes:** Small numbers on a single fixture, and Claude wrote the fixture, the correct diagram, the checker and the tests, so a shared misunderstanding would not show up here. What the Lean proof covers is the comparison of two fact lists; it does not cover the extractor, the Mermaid parser, or the binding of diagram names to code classes, which are unproved Python. "Uses" links come from type annotations only. External base classes (such as ABC, Enum) are ignored. Labels on arrows are reported as unchecked. The Mermaid parser is hand-written with regular expressions, not a grammar library as the accepted stack said; no third-party Python packages were installed.
+
+## 2026-12-21 — Run 1: Archify hands-on test (investigation, not an acceptance run)
+
+**Change under test:** none of ours. Archify at commit 35b2230 (cloned 2026-12-21) is run on a small purpose-written Python fixture. Baseline: a correct diagram of the fixture that passes Archify's own validation.
+
+**Questions and bar (written 2026-12-21, before any result; first skim of its help text and SKILL.md showed it has class, lifecycle and code-analysis/drift commands, so earlier notes from the blog post understate it):**
+- Q-a Invented box: a node citing a file that does not exist must fail validation. "Yes" = non-zero exit naming that node.
+- Q-b Wrong evidence: a node citing a real file but lines unrelated to it. "Checked" = fails; "not checked" = passes.
+- Q-c False arrow: an arrow between two real nodes with no such dependency in code. "Checked" = any Archify command fails or flags it without a model involved.
+- Q-d Omission: a real class/module left out of the diagram. "Detected" = any command reports it.
+- Q-e False state transition in a lifecycle diagram. "Checked" = fails or is flagged.
+- Q-f Determinism: are the checks above done by local code (readable in its source), with no model call?
+- Q-g Drift: can an existing diagram be re-checked against changed code from the command line?
+
+**Settings:** Node v18.19.1, WSL2, Archify zero-dependency CLI run from the clone in the session scratchpad; fixture created in the scratchpad.
+
+**Results (2026-12-21; one run per case, two tiny fixtures: one package with four files, and the same code split into four packages):**
+
+| Q | Planted error | Command | Outcome |
+|---|---|---|---|
+| Q-a | Class citing a file that does not exist | finalize (class) | Fails: repository-evidence/file-missing |
+| Q-a | Class citing a line past the end of a real file | finalize (class) | Fails: repository-evidence/line-out-of-range |
+| Q-b | Invented class citing real but unrelated lines | finalize; build from draft | Passes |
+| Q-b | Real class citing another class's lines | finalize | Passes |
+| Q-b | Invented class with no evidence at all | finalize | Passes |
+| Q-b | Invented method on a real class | finalize | Passes |
+| Q-c | False dependency arrow between real classes, cited | finalize; build | Passes |
+| Q-c | False inheritance arrow | finalize (uncited); build (cited) | Passes |
+| Q-c | False arrow between components | code-analysis check --ir (py) | Not flagged; exit 0 |
+| Q-c | Real arrow between components left out | code-analysis check --ir (py) | Listed under undeclaredEdges with file:line; exit 0, verdict "none-found" |
+| Q-d | Real class left out | finalize | Passes, not reported |
+| Q-d | Real component left out | code-analysis check --ir (py) | Listed under unmappedModules; exit 0 |
+| Q-e | False state transition (SHIPPED to NEW), cited | finalize (lifecycle) | Passes |
+
+- Q-f: yes. All of the above ran as local Node code with no model involved.
+- Q-g: a `code-analysis drift` command exists (base and head commits against one diagram). Not run; its docs say the first version covers JS/TS imports.
+- Also seen: `draft class` extracts Python classes, methods and inheritance deterministically (all six classes and the one inheritance link found; "uses" dependencies not extracted).
+
+**Verdict against the bar:** Q-a yes. Q-b not checked. Q-c not checked for class diagrams; at component level omitted arrows are reported but false arrows are not. Q-d not detected for classes; reported (without failing) for components. Q-e not checked. Q-f yes. Q-g exists, untested.
+
+**Notes:** Not tested: the compact-graph route's check that backtick-quoted symbols appear in cited lines, the drift command, larger repos. Component check needs one package per component; with all files in one package it found zero edges. Browser gate skipped (no Chrome), unrelated to evidence. Archify's own docs state a passing build "cannot prove execution or completeness".
+
+

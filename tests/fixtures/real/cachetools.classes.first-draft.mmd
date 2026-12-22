@@ -1,0 +1,17 @@
+%% cachetools 5.5.2 (MIT). First draft, drawn by Claude from class lines, imports and name
+%% references, before running the check. Kept as drawn.
+classDiagram
+    Cache <|-- FIFOCache
+    Cache <|-- LFUCache
+    Cache <|-- LRUCache
+    Cache <|-- MRUCache
+    Cache <|-- RRCache
+    Cache <|-- _TimedCache
+    _TimedCache <|-- TTLCache
+    _TimedCache <|-- TLRUCache
+    TTLCache <|-- _UnboundTTLCache
+    Cache ..> _DefaultSize : default size
+    _TimedCache ..> _Timer
+    TTLCache ..> _Link
+    TLRUCache ..> _Item
+    class _HashedTuple

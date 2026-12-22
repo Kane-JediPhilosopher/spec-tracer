@@ -1,0 +1,33 @@
+%% itsdangerous 2.2.0 (BSD-3-Clause). Drawn by Claude, then corrected after the first check:
+%% the ten "uses" links at the end were missing from the first draft and were reported as omissions.
+classDiagram
+    BadData <|-- BadSignature
+    BadSignature <|-- BadTimeSignature
+    BadTimeSignature <|-- SignatureExpired
+    BadSignature <|-- BadHeader
+    BadData <|-- BadPayload
+    SigningAlgorithm <|-- NoneAlgorithm
+    SigningAlgorithm <|-- HMACAlgorithm
+    Signer <|-- TimestampSigner
+    Serializer <|-- TimedSerializer
+    Serializer <|-- URLSafeSerializerMixin
+    URLSafeSerializerMixin <|-- URLSafeSerializer
+    Serializer <|-- URLSafeSerializer
+    URLSafeSerializerMixin <|-- URLSafeTimedSerializer
+    TimedSerializer <|-- URLSafeTimedSerializer
+    Signer ..> SigningAlgorithm : signs with
+    Serializer ..> Signer : makes
+    Serializer ..> _PDataSerializer : delegates to
+    TimedSerializer ..> TimestampSigner
+    URLSafeSerializerMixin ..> _PDataSerializer
+    URLSafeSerializerMixin ..> _CompactJSON : default serializer
+    Serializer ..> BadPayload : raises
+    Serializer ..> BadSignature : raises
+    Signer ..> BadSignature : raises
+    Signer ..> HMACAlgorithm : default algorithm
+    TimedSerializer ..> BadSignature : raises
+    TimedSerializer ..> SignatureExpired : catches
+    TimestampSigner ..> BadSignature : catches
+    TimestampSigner ..> BadTimeSignature : raises
+    TimestampSigner ..> SignatureExpired : raises
+    URLSafeSerializerMixin ..> BadPayload : raises

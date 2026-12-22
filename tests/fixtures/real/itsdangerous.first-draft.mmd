@@ -1,0 +1,23 @@
+%% itsdangerous 2.2.0. First draft, drawn by Claude from reading class lines, imports and
+%% annotations, before running the check. Kept as drawn; the corrected version is itsdangerous.mmd.
+classDiagram
+    BadData <|-- BadSignature
+    BadSignature <|-- BadTimeSignature
+    BadTimeSignature <|-- SignatureExpired
+    BadSignature <|-- BadHeader
+    BadData <|-- BadPayload
+    SigningAlgorithm <|-- NoneAlgorithm
+    SigningAlgorithm <|-- HMACAlgorithm
+    Signer <|-- TimestampSigner
+    Serializer <|-- TimedSerializer
+    Serializer <|-- URLSafeSerializerMixin
+    URLSafeSerializerMixin <|-- URLSafeSerializer
+    Serializer <|-- URLSafeSerializer
+    URLSafeSerializerMixin <|-- URLSafeTimedSerializer
+    TimedSerializer <|-- URLSafeTimedSerializer
+    Signer ..> SigningAlgorithm : signs with
+    Serializer ..> Signer : makes
+    Serializer ..> _PDataSerializer : delegates to
+    TimedSerializer ..> TimestampSigner
+    URLSafeSerializerMixin ..> _PDataSerializer
+    URLSafeSerializerMixin ..> _CompactJSON : default serializer

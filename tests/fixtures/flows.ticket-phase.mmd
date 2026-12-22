@@ -1,0 +1,15 @@
+---
+title: Ticket.phase
+---
+stateDiagram-v2
+    %% Hand-written from reading flows/ticket.py.
+    [*] --> OPEN
+    OPEN --> ACTIVE : start
+    BLOCKED --> ACTIVE : start
+    ACTIVE --> BLOCKED : block
+    ACTIVE --> DONE : finish
+    BLOCKED --> DONE : finish
+    OPEN --> DONE : archive
+    DONE --> ARCHIVED : archive
+    DONE --> OPEN : reopen
+    ARCHIVED --> OPEN : reopen
