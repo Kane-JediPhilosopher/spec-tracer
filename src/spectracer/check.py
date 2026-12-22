@@ -47,12 +47,16 @@ def _lean(payload: dict) -> dict:
     return json.loads(done.stdout)
 
 
-def _binder(kind: str, by_name: dict[str, list[str]]):
+def _binder(kind: str, ids: list[str]):
+    """Bind a name as written to one id in the code: the id itself, or the one id that ends with it."""
     def bind(name: str) -> str:
-        ids = by_name.get(name, [])
-        if len(ids) > 1:
-            raise AmbiguousName(f"diagram {kind} {name!r} matches several in the code: {', '.join(ids)}")
-        return ids[0] if ids else name   # an unbound name is left as written and will be reported
+        if name in ids:
+            return name
+        found = [i for i in ids if i.endswith("." + name)]
+        if len(found) > 1:
+            raise AmbiguousName(f"diagram {kind} {name!r} matches several in the code: {', '.join(found)}. "
+                                f'Name it in full, for example: {"class " if kind == "class" else ""}{name.split(".")[-1]}["{found[0]}"]')
+        return found[0] if found else name   # an unbound name is left as written and will be reported
     return bind
 
 
@@ -84,11 +88,8 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
     facts = extract(package_dir)
     if uses == "annotations":
         facts["uses"] = [e for e in facts["uses"] if e["via"] == "annotation"]
-    by_name: dict[str, list[str]] = {}
-    for cls in facts["classes"]:
-        by_name.setdefault(cls["name"], []).append(cls["id"])
-    bind = _binder("class", by_name)
-    bound = {name: bind(name) for name in diagram.classes}
+    bind = _binder("class", [c["id"] for c in facts["classes"]])
+    bound = {name: bind(diagram.full_names.get(name, name)) for name in diagram.classes}
     drawn_uses = [[bound[a], bound[b]] for a, b in diagram.uses]
     payload = {
         "diagram": {
@@ -132,11 +133,8 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
 def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
     facts = extract_modules(package_dir)
     ids = [m["id"] for m in facts["modules"]]
-    by_name: dict[str, list[str]] = {}
-    for module in ids:
-        by_name.setdefault(module.split(".")[-1], []).append(module)
-    bind = _binder("module", by_name)
-    bound = {n: diagram.full_names[n] if n in diagram.full_names else bind(n) for n in diagram.nodes}
+    bind = _binder("module", ids)
+    bound = {n: bind(diagram.full_names.get(n, n)) for n in diagram.nodes}
     payload = {
         "diagram": {"classes": [bound[n] for n in diagram.nodes], "inherits": [], "uses": [[bound[a], bound[b]] for a, b in diagram.imports]},
         "code": {"classes": ids, "inherits": [], "uses": [[e["from"], e["to"]] for e in facts["imports"]]},

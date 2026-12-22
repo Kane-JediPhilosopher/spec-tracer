@@ -1,0 +1,17 @@
+%% tinydb 4.8.2 (MIT). Held-out repo, Run 6. First draft, drawn by Claude before running the check.
+flowchart LR
+    tinydb --> queries
+    tinydb --> storages
+    tinydb --> database
+    tinydb --> version
+    database --> tinydb
+    database --> storages
+    database --> table
+    database --> utils
+    middlewares --> tinydb
+    queries --> utils
+    table --> queries
+    table --> storages
+    table --> utils
+    mypy_plugin
+    operations

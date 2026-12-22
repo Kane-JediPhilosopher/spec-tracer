@@ -81,6 +81,26 @@ def _annotation_names(node: ast.expr | None) -> list[str]:
     return [n for n in found if not any(d != n and d.startswith(n + ".") or d.endswith("." + n) for d in dotted)] or found
 
 
+def _follow(full: str, known, all_imports: dict[str, dict[str, str]]) -> str:
+    """Follow re-exports. "pkg.Name", where pkg/__init__.py itself has "from .core import Name",
+    becomes "pkg.core.Name". Stops when the name is known, or when there is nothing to follow."""
+    for _ in range(5):
+        if full in known:
+            return full
+        parts = full.split(".")
+        step = None
+        for i in range(len(parts) - 1, 0, -1):
+            module = ".".join(parts[:i])
+            if module in all_imports:
+                target = all_imports[module].get(parts[i])
+                step = ".".join([target] + parts[i + 1:]) if target else None
+                break
+        if step is None or step == full:
+            return full
+        full = step
+    return full
+
+
 def _class_nodes(tree: ast.Module, module: str) -> list[tuple[str, ast.ClassDef]]:
     """Every class in a module as (id, node), including classes defined inside classes."""
     out = []
@@ -107,9 +127,10 @@ def extract(root: str | Path) -> dict:
             classes[cid] = {"id": cid, "name": node.name, "file": rel, "line": node.lineno}
 
     inherits, uses, unknown = [], [], []
+    all_imports = {module: _imports(tree, module, is_package) for module, is_package, tree, _ in parsed}
 
     for module, is_package, tree, rel in parsed:
-        imports = _imports(tree, module, is_package)
+        imports = all_imports[module]
         # names bound at module level that are not classes (functions, type variables, constants)
         local_names = set()
         todo = list(tree.body)
@@ -129,7 +150,7 @@ def extract(root: str | Path) -> dict:
             if f"{module}.{name}" in classes:
                 return "internal", f"{module}.{name}"
             if head in imports:
-                full = imports[head] + (f".{rest}" if rest else "")
+                full = _follow(imports[head] + (f".{rest}" if rest else ""), classes, all_imports)
                 return ("internal" if full in classes else "external"), full
             if head in _BUILTINS:
                 return "builtin", name
@@ -145,9 +166,9 @@ def extract(root: str | Path) -> dict:
                     unknown.append({"from": cid, "kind": "inherits", "text": ast.unparse(base), "file": rel, "line": base.lineno})
                     continue
                 kind, full = resolve(name)
-                if kind == "unknown":
+                if kind in ("unknown", "local"):     # "local": a module-level variable, so the real base is not known here
                     unknown.append({"from": cid, "kind": "inherits", "text": name, "file": rel, "line": base.lineno})
-                elif kind not in ("builtin", "local"):
+                elif kind != "builtin":
                     inherits.append({"from": cid, "to": full, "internal": kind == "internal", "file": rel, "line": base.lineno})
             seen: set[str] = set()
             for sub in ast.walk(node):

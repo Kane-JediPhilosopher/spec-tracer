@@ -3,7 +3,7 @@ name = "spectracer"
 version = "0.0.1"
 description = "Checks whether a Python codebase agrees with higher-level diagrams of it."
 requires-python = ">=3.10"
-dependencies = ["lark>=1.1"]
+dependencies = ["lark>=1.1,<2"]   # results in docs/Run Log.md were measured with lark 1.3.1
 
 [build-system]
 requires = ["setuptools>=68"]

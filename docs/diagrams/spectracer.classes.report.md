@@ -44,10 +44,10 @@ None.
 
 ## How much of this package is checkable
 
-- 9 modules, 1735 lines, 7 classes, 44 functions
+- 9 modules, 1747 lines, 7 classes, 44 functions
 - 0 of 7 classes have at least one link to another class in the package
-- 91% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
-- 35% of call sites could be resolved to a target (325 could not)
+- 92% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
+- 35% of call sites could be resolved to a target (326 could not)
 - 0 names in annotations or base classes could not be resolved
 - 0 state fields found
 

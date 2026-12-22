@@ -2,8 +2,10 @@
 import unittest
 from pathlib import Path
 
-from spectracer.check import check
+from spectracer.behaviour import state_machines
+from spectracer.check import AmbiguousName, check
 from spectracer.extract import extract
+from spectracer.modules import extract_modules
 
 HERE = Path(__file__).parent
 NESTING = HERE / "fixtures" / "nesting"
@@ -46,6 +48,47 @@ class Nesting(unittest.TestCase):
     def test_link_drawn_backwards_is_still_caught(self):
         r = check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n    Base ..> Chain\n", NESTING)
         self.assertEqual(r["hallucinations"]["uses"], [[B, C]])
+
+
+class NestedMethodsAndState(unittest.TestCase):
+    def test_methods_of_a_nested_class_are_functions(self):
+        facts = extract_modules(NESTING)
+        self.assertIn(N + ".clone", {f["id"] for f in facts["functions"]})
+        calls = {(e["from"], e["to"]) for e in facts["calls"]}
+        self.assertIn((C + ".__init__", B + ".__init__"), calls)      # Base.__init__(self)
+        self.assertIn((C + ".__init__", N), calls)                    # Chain.Node()
+        self.assertIn((N + ".clone", N), calls)
+
+    def test_state_field_of_a_nested_class(self):
+        package = HERE / "fixtures" / "nested_state"
+        machines = state_machines(package)
+        self.assertEqual([(m["class"], m["field"]) for m in machines], [("nested_state.machine.Machine.Job", "mode")])
+        self.assertEqual([(t["from"], t["to"], t["method"]) for t in machines[0]["transitions"]], [("IDLE", "BUSY", "run")])
+        self.assertEqual(machines[0]["initial"], ["IDLE"])
+        text = "---\ntitle: Job.mode\n---\nstateDiagram-v2\n    [*] --> IDLE\n    IDLE --> BUSY : run\n"
+        self.assertTrue(check(text, package)["conforms"])
+        calls = {(e["from"], e["to"]) for e in extract_modules(package)["calls"]}
+        self.assertIn(("nested_state.machine.Machine.go", "nested_state.machine.Machine.Job.run"), calls)
+
+
+class SameShortName(unittest.TestCase):
+    DUPES = HERE / "fixtures" / "dupes"
+
+    def test_short_name_that_fits_two_classes_is_refused_with_a_hint(self):
+        with self.assertRaises(AmbiguousName) as caught:
+            check("classDiagram\n    class Item\n", self.DUPES)
+        self.assertIn('Item["dupes.a.Item"]', str(caught.exception))
+
+    def test_full_or_partial_dotted_name_picks_one(self):
+        text = 'classDiagram\n    class ItemA["dupes.a.Item"]\n    class ItemB["b.Item"]\n    Box ..> ItemA\n    Box ..> ItemB\n'
+        r = check(text, self.DUPES)
+        self.assertTrue(r["conforms"], r)
+        self.assertEqual(r["coverage"], {"drawn": 3, "total": 3, "not_drawn": []})
+
+    def test_omission_and_invented_full_name_are_reported(self):
+        r = check('classDiagram\n    class ItemA["dupes.a.Item"]\n    class Box\n    class Ghost["dupes.c.Item"]\n', self.DUPES)
+        self.assertEqual(r["hallucinations"]["classes"], ["dupes.c.Item"])
+        self.assertEqual([o["edge"] for o in r["omissions"]["uses"]], [["dupes.b.Box", "dupes.a.Item"]])
 
 
 if __name__ == "__main__":

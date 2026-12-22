@@ -6,6 +6,8 @@ error, never a guess.
 Class diagrams:
     classDiagram
     class Name
+    class Node["pkg.mod.Outer.Node"]    the same, naming the class in full (or by the end of its
+                                        dotted name) when the short name fits more than one class
     Parent <|-- Child        Child --|> Parent        inheritance
     A ..> B    A --> B       B <.. A    B <-- A       "uses"
 A relation may end with ": label".
@@ -41,7 +43,7 @@ GRAMMAR = r"""
 start: _NL? (class_diagram | flowchart | state_diagram)
 
 class_diagram: "classDiagram" (_NL class_stmt)* _NL?
-class_stmt: "class" NAME                        -> class_decl
+class_stmt: "class" NAME ("[" QUOTED "]")?       -> class_decl
           | NAME CLASS_ARROW NAME label?        -> class_relation
 label: ":" TEXT
 
@@ -88,6 +90,7 @@ class ClassDiagram:
     inherits: list[tuple[str, str]] = field(default_factory=list)   # (child, parent)
     uses: list[tuple[str, str]] = field(default_factory=list)       # (user, used)
     unchecked_labels: list[dict] = field(default_factory=list)
+    full_names: dict[str, str] = field(default_factory=dict)        # name as drawn -> quoted dotted name, when given
 
 
 @dataclass
@@ -202,7 +205,12 @@ def _class_diagram(body: Tree) -> ClassDiagram:
 
     for stmt in body.children:
         if stmt.data == "class_decl":
-            add_class(str(stmt.children[0]))
+            name = str(stmt.children[0])
+            add_class(name)
+            if len(stmt.children) > 1:
+                full = str(stmt.children[1])[1:-1].strip()
+                if diagram.full_names.setdefault(name, full) != full:
+                    raise DiagramError(stmt.children[1].line, full, f"class {name!r} is given two different names")
             continue
         left, arrow, right = (str(c) for c in stmt.children[:3])
         add_class(left)

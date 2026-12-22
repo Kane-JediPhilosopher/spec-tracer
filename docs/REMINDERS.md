@@ -1,6 +1,8 @@
 # REMINDERS — Spec Tracer
 
 ## Focus next session (newest first)
+- 2026-12-22: Runs 6 and 7 recorded. Queue item 1 done. Next: the state check on real code with an Enum state field (queue item 2), and a fourth repo as the new held-out one. Work after commit b1c981e is uncommitted.
+- 2026-12-22: all open questions answered; fixes done. Next is the queue in PLAN, starting with a third real repo as the first "held out" one (run once, no fixes before recording).
 - 2026-12-22: waiting on the user: accept or change the Q16 default; pick from the handoff's optional practices (Q10); go-ahead on the four fixes. Then the queue in PLAN.
 - 2026-12-22, end of session work: Runs 3, 4, 5 recorded. Built: lark parser, module diagrams, coupling, report, state diagrams with slicing and a Lean theorem. Honest state: the class check was wrong on first contact with both real repos (5 of 5, then 17 of 17 findings were checker errors) and was fixed each time; it has no untuned clean run yet. For the user: (1) confirm or reverse the "uses" change; (2) review `docs/diagrams/`; (3) Q16, Q7, Q10 still open. Queue is in PLAN, Next steps.
 - 2026-12-22: Run 3 done. For the user to confirm: "uses" now includes references in the class body, not only annotations (Claude's change after false alarms on real code). Diagrams to review are in `docs/diagrams/`. Queue: behaviour stage (effect summary, slicing, state diagrams with a Lean definition), a second real repo checked with no further changes, sequence diagrams, PlantUML, spec sheet skill, harness, Archify credit in a README.
@@ -16,7 +18,8 @@
 - [x] (done 2026-12-22: all three confirmed in a live session) Confirm the review reminder fires at session start, after edits to the key files, and on each prompt. The script passed its pipe tests on 2026-12-21; firing inside a live session is unconfirmed. (2026-12-22: fired at session start and on the first prompt; firing after edits still unconfirmed)
 - [x] Confirm Claude's reading of the "separate glossary" requirement (R-D2a). (done 2026-12-21: confirmed by the user)
 - [x] Decide whether `GLOSSARY.md` stays. (done 2026-12-22: it stays)
-- [ ] Nothing is committed yet. Commit only when the user asks.
+- [x] Nothing is committed yet. Commit only when the user asks. (done 2026-12-22: first commit b1c981e)
+- [x] Work after b1c981e (the three fixes of 2026-12-22) is uncommitted. Commit only when the user asks. (done 2026-12-22: second commit, asked by the user)
 
 ## Asked to be reminded
 

@@ -16,8 +16,9 @@ Rule for all three: everything drawn must exist in the code; between drawn eleme
 
 ## Running it
 
-    uv venv .venv && uv pip install --python .venv/bin/python lark
-    (cd lean && lake build)                      # needs Lean 4 (elan)
+    uv venv .venv && uv pip install --python .venv/bin/python lark==1.3.1
+    (cd lean && lake build)                      # needs Lean 4 (elan); version pinned in lean/lean-toolchain
+    python3 scripts/fetch_external.py            # optional: third-party packages for the real-repo tests
     PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd> <package-dir> -o report.md
     PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
 

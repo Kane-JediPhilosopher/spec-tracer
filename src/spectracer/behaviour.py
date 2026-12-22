@@ -28,7 +28,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from .extract import _dotted, _imports, _module_name, extract
+from .extract import _class_nodes, _dotted, _follow, _imports, _module_name, extract
 
 _FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
 _ENUM_BASES = {"Enum", "IntEnum", "StrEnum", "Flag", "IntFlag"}
@@ -58,9 +58,8 @@ def _load(root: str | Path):
 
 def _classes(files):
     for f in files:
-        for node in f["tree"].body:
-            if isinstance(node, ast.ClassDef):
-                yield f, f"{f['module']}.{node.name}", node
+        for cid, node in _class_nodes(f["tree"], f["module"]):     # includes classes defined inside classes
+            yield f, cid, node
 
 
 def _methods(node: ast.ClassDef) -> dict[str, ast.FunctionDef]:
@@ -152,6 +151,7 @@ def state_machines(root: str | Path) -> list[dict]:
                 todo += parents.get(current, [])
         return False
 
+    all_imports = {g["module"]: g["imports"] for g in files}
     machines = []
     for f, cid, node in _classes(files):
         if cid in enum_ids:
@@ -166,7 +166,7 @@ def state_machines(root: str | Path) -> list[dict]:
             head, _, rest = owner.partition(".")
             candidates = [f"{f['module']}.{owner}"]
             if head in f["imports"]:
-                candidates.append(f["imports"][head] + (f".{rest}" if rest else ""))
+                candidates.append(_follow(f["imports"][head] + (f".{rest}" if rest else ""), members, all_imports))
             for candidate in candidates:
                 if candidate in members and member in members[candidate]:
                     return candidate, member
@@ -174,11 +174,12 @@ def state_machines(root: str | Path) -> list[dict]:
 
         methods = _methods(node)
         by_field: dict[str, set[str]] = {}
-        for target, value, _ in _stores(node):
-            attr = _self_attr(target)
-            hit = member_of(value)
-            if attr and hit:
-                by_field.setdefault(attr, set()).add(hit[0])
+        for func in methods.values():            # this class's own methods, not those of a class defined inside it
+            for target, value, _ in _stores(func):
+                attr = _self_attr(target)
+                hit = member_of(value)
+                if attr and hit:
+                    by_field.setdefault(attr, set()).add(hit[0])
         defaults = {}
         for stmt in node.body:
             target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else getattr(stmt, "target", None) if isinstance(stmt, ast.AnnAssign) else None

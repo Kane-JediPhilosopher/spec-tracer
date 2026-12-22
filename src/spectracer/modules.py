@@ -21,7 +21,7 @@ import ast
 import builtins
 from pathlib import Path
 
-from .extract import _annotation_names, _dotted, _module_name, extract
+from .extract import _annotation_names, _class_nodes, _dotted, _follow, _imports, _module_name, extract
 
 _BUILTINS = set(dir(builtins))
 _FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -77,13 +77,12 @@ def extract_modules(root: str | Path) -> dict:
             if isinstance(node, _FUNC):
                 fid = f"{module}.{node.name}"
                 functions[fid] = {"id": fid, "module": module, "class": None, "name": node.name, "file": rel, "line": node.lineno}
-            elif isinstance(node, ast.ClassDef):
-                cid = f"{module}.{node.name}"
-                for sub in node.body:
-                    if isinstance(sub, _FUNC):
-                        fid = f"{cid}.{sub.name}"
-                        functions[fid] = {"id": fid, "module": module, "class": cid, "name": sub.name, "file": rel, "line": sub.lineno}
-                        methods.setdefault(cid, {})[sub.name] = fid
+        for cid, node in _class_nodes(tree, module):       # includes classes defined inside classes
+            for sub in node.body:
+                if isinstance(sub, _FUNC):
+                    fid = f"{cid}.{sub.name}"
+                    functions[fid] = {"id": fid, "module": module, "class": cid, "name": sub.name, "file": rel, "line": sub.lineno}
+                    methods.setdefault(cid, {})[sub.name] = fid
 
     def lineage(cid: str) -> list[str]:
         out, todo = [], [cid]
@@ -100,6 +99,8 @@ def extract_modules(root: str | Path) -> dict:
                 return methods[owner][name]
         return None
 
+    all_names = {module: _imports(tree, module, is_package) for module, is_package, tree, _ in parsed}
+    known = set(functions) | class_ids
     imports, external, calls, unresolved = {}, {}, {}, []
     sites = {"internal": 0, "external": 0, "builtin": 0, "unresolved": 0}
 
@@ -138,7 +139,7 @@ def extract_modules(root: str | Path) -> dict:
                 if f"{module}.{name}" in class_ids:
                     found.add(f"{module}.{name}")
                 elif head in names:
-                    full = names[head] + (f".{rest}" if rest else "")
+                    full = _follow(names[head] + (f".{rest}" if rest else ""), class_ids, all_names)
                     if full in class_ids:
                         found.add(full)
             return found.pop() if len(found) == 1 else None
@@ -152,10 +153,8 @@ def extract_modules(root: str | Path) -> dict:
             return out
 
         attr_types: dict[str, dict[str, str]] = {}
-        for node in tree.body:
-            if not isinstance(node, ast.ClassDef):
-                continue
-            known = attr_types.setdefault(f"{module}.{node.name}", {})
+        for cid, node in _class_nodes(tree, module):
+            known = attr_types.setdefault(cid, {})
             for sub in node.body:
                 if isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
                     cls = class_of(sub.annotation)
@@ -179,7 +178,7 @@ def extract_modules(root: str | Path) -> dict:
                                 cls = f"{module}.{callee}"
                             elif callee and callee.split(".")[0] in names:
                                 head, _, rest = callee.partition(".")
-                                full = names[head] + (f".{rest}" if rest else "")
+                                full = _follow(names[head] + (f".{rest}" if rest else ""), class_ids, all_names)
                                 cls = full if full in class_ids else None
                         if cls:
                             known.setdefault(target.attr, cls)
@@ -223,7 +222,7 @@ def extract_modules(root: str | Path) -> dict:
             if here in functions or here in class_ids:
                 return "internal", here
             if head in names:
-                full = names[head] + ("." + ".".join(parts[1:]) if len(parts) > 1 else "")
+                full = _follow(names[head] + ("." + ".".join(parts[1:]) if len(parts) > 1 else ""), known, all_names)
                 if full in functions or full in class_ids:
                     return "internal", full
                 if _longest_module(full, modules) is None:
@@ -248,10 +247,10 @@ def extract_modules(root: str | Path) -> dict:
         for node in tree.body:
             if isinstance(node, _FUNC):
                 scan(node, f"{module}.{node.name}", None)
-            elif isinstance(node, ast.ClassDef):
-                for sub in node.body:
-                    if isinstance(sub, _FUNC):
-                        scan(sub, f"{module}.{node.name}.{sub.name}", f"{module}.{node.name}")
+        for cid, node in _class_nodes(tree, module):
+            for sub in node.body:
+                if isinstance(sub, _FUNC):
+                    scan(sub, f"{cid}.{sub.name}", cid)
 
     order = lambda e: (e["from"], e.get("to", e.get("text", "")), e["line"])
     return {

@@ -1,0 +1,20 @@
+%% tinydb 4.8.2 (MIT). Held-out repo, Run 6. First draft, drawn by Claude from class lines, import
+%% lines and lines naming a class, before running the check. Kept as drawn.
+classDiagram
+    QueryInstance <|-- Query
+    Storage <|-- JSONStorage
+    Storage <|-- MemoryStorage
+    Middleware <|-- CachingMiddleware
+    Table <|-- TinyDB
+    TinyDB ..> Table : table class
+    TinyDB ..> JSONStorage : default storage
+    TinyDB ..> Storage
+    TinyDB ..> Document
+    Middleware ..> Storage : wraps
+    Query ..> QueryInstance : creates
+    Table ..> Document
+    Table ..> LRUCache : query cache
+    Table ..> QueryLike
+    Table ..> Storage
+    class TinyDBPlugin
+    class FrozenDict

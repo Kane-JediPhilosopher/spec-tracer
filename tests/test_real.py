@@ -93,5 +93,24 @@ class Cachetools(unittest.TestCase):
         self.assertEqual([o["edge"][1] for o in check(kept, CACHETOOLS)["omissions"]["uses"]], ["cachetools.TTLCache._Link"])
 
 
+TINYDB = ROOT / ".external" / "tinydb" / "tinydb"
+
+
+@unittest.skipUnless(TINYDB.exists(), "tinydb is not fetched")
+class Tinydb(unittest.TestCase):
+    """The first drafts from Run 6 (held out then), kept as drawn."""
+
+    def test_class_diagram_has_only_the_true_finding(self):
+        r = check((FIXTURES / "tinydb.classes.first-draft.mmd").read_text(encoding="utf-8"), TINYDB)
+        self.assertEqual(r["hallucinations"], {"classes": [], "inherits": [["tinydb.database.TinyDB", "tinydb.table.Table"]], "uses": []})
+        self.assertEqual(r["omissions"], {"inherits": [], "uses": []})
+        self.assertEqual([(u["from"], u["text"]) for u in r["unknown"]], [("tinydb.database.TinyDB", "TableBase")])
+
+    def test_module_diagram(self):
+        r = check((FIXTURES / "tinydb.modules.first-draft.mmd").read_text(encoding="utf-8"), TINYDB)
+        self.assertTrue(r["conforms"], r)
+        self.assertEqual(r["coverage"], {"drawn": 10, "total": 10, "not_drawn": []})
+
+
 if __name__ == "__main__":
     unittest.main()

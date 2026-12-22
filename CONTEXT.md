@@ -77,3 +77,6 @@
 - 2026-12-22 — Approved the widened "uses" rule, to be kept reversible; `GLOSSARY.md` stays (Q7) — User
 - 2026-12-22 — Added the switch back to the old "uses" rule (`uses="annotations"`), with a test — Claude
 - 2026-12-22 — "All approved": Q16 default (checkable diagram types only; others rejected), Q10 (all five handoff practices), fixes 1 to 3, and a first commit now — User
+- 2026-12-22 — First commit made (b1c981e, main). Then the three approved fixes: full names in diagrams, nested-class methods and state, fetch script. 88 tests pass; the fixes are not committed — Claude
+- 2026-12-22 — Run 6 (first held-out repo, tinydb): module diagram clean; class diagram 3 findings, 1 true and 2 checker errors. Run 7 fixed re-exports and dynamic bases; bar met. 95 tests pass; work after b1c981e is uncommitted — Claude
+- 2026-12-22 — Asked for a second commit (the fixes, Runs 6 and 7) — User

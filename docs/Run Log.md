@@ -12,6 +12,70 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-22 — Run 7: follow re-exports; list dynamic bases under "unknown"
+
+**Change under test:** one change, the two faults Run 6 found in name resolution. (1) A name imported from a package whose `__init__` itself imports it from elsewhere is followed to where it is defined. (2) A base class that is a module-level variable, not a class, is listed under "unknown". Baseline: Run 6.
+
+**Bar (written 2026-12-22, before the change):**
+- A new purpose-written fixture: a class reached through a package `__init__` re-export is resolved for inheritance, for "uses" by annotation and by reference, and for calls; a base set from a function call appears under "unknown".
+- tinydb's unchanged first-draft class diagram then gives exactly one finding, the true one (`TinyDB` inherits `Table`), and "unknown" names `TableBase`. Its module diagram still passes.
+- All 88 existing tests pass unedited.
+- tinydb is marked development data from this run on.
+
+**Settings:** as Run 6.
+
+**Results (2026-12-22; 95 tests in total, all passing, about 50 s; 7 new):**
+
+| Bar item | Outcome | Met? |
+|---|---|---|
+| Fixture: re-export resolved; dynamic base unknown | Inheritance, "uses" by annotation and by reference, and three calls all resolve through the package `__init__`; the base set from a function call is listed under "unknown" | Yes |
+| tinydb first draft, unchanged | Exactly one finding, the true one (`TinyDB` inherits `Table`); "unknown" names `TableBase`; module diagram still passes, 10 of 10 | Yes |
+| 88 existing tests unedited | All pass | Yes |
+
+**Verdict:** bar met on every item, first run.
+
+**Notes:**
+- tinydb is development data from here on. No held-out repo remains; the next untuned measurement needs a fourth.
+- Faults found on real code so far, all in name resolution by the extractor, none in the Lean comparison: generic bases, uses outside annotations, classes inside classes, a subclass naming its ancestor, re-exports, dynamic bases dropped silently.
+
+---
+
+## 2026-12-22 — Run 6: first held-out repo (tinydb), structure checks, tool unchanged
+
+**Change under test:** none. The tool as it stands at commit b1c981e plus the three fixes of 2026-12-22 (full names, nested-class methods and state, fetch script). Baseline: Run 5's untuned run on cachetools (class diagram 17 checker errors of 17 findings; module diagram correct).
+
+**Bar (written 2026-12-22, before the repo is fetched or read):**
+- Repo: tinydb, a tagged release, MIT expected; licence confirmed and commit pinned before use. Marked "held out": run once, no change to `src/` or `lean/` before the results are recorded.
+- The extractor finishes without error.
+- Claude draws one class diagram and one module diagram from class lines, import lines and lines that name a class, before running the check.
+- Each finding is read against its cited line and classed as true (the diagram was wrong) or a checker error. Reported: findings, true findings, checker errors, and checker errors as a share of drawn links (M-3).
+- No target is set: this is the first measurement on a repo the tool was not adjusted for. Zero checker errors on both diagrams would be the first clean untuned run; any checker error is recorded as a failure of the tool, with its cause.
+
+**Settings:** as Run 5; lark 1.3.1. Repo: tinydb v4.8.2, github.com/msiemens/tinydb, commit 10644a0e07ad180c5b756aba272ee6b0dbd12df8, MIT; 10 modules, 2,170 lines, 14 classes.
+
+**Results (2026-12-22; one run; no change to `src/` or `lean/` between the bar and this entry):**
+
+| Diagram (first draft) | Drawn | Findings | Judged by hand |
+|---|---|---|---|
+| Classes | 14 classes, 5 inheritance links, 10 "uses" links | 3, all "in the diagram, not in the code" | **1 true, 2 checker errors.** True: `TinyDB` inheriting `Table`. The base is `with_typehint(Table)`, which returns `object` when the program runs and `Table` only for type checkers, so Claude's arrow was wrong for running code. Checker errors: `TinyDB` uses `JSONStorage`, and `Middleware` uses `Storage`. Both classes are imported through the package's `__init__` (`from . import JSONStorage`, `from tinydb import Storage`), and the extractor does not follow that re-export |
+| Modules | 10 modules, 13 imports | 0 | Correct: the 13 imports match the import lines read by eye; 10 of 10 modules drawn |
+
+- Checker errors as a share of drawn links (M-3): classes 2 of 15 (13%); modules 0 of 13.
+- The extractor finished without error.
+- A second fault, which did not change a verdict: the dynamic base `TableBase` was dropped silently. It should have been listed under "unknown" (the result's "unknown" list was empty). The true finding above was therefore right partly by luck.
+- Not measured: missed links. No omission was reported for the class diagram, and nobody has read the whole package to confirm none exists.
+- Useful by-product: the coupling metrics report an import cycle between `tinydb` and `tinydb.database` (confirmed: `__init__` imports `database`, and `database` has `from . import JSONStorage`).
+- Checkability summary: 64% of parameters annotated, 49% of call sites resolved, no state fields.
+
+**Verdict:** first clean untuned run for module diagrams (second in a row with no findings to judge wrong). Class diagrams: not clean, 2 checker errors from one cause, down from 17 on cachetools and 5 on itsdangerous. One real mistake in Claude's drawing was caught.
+
+**Notes:**
+- Claude knew how the tool treats a subclass naming its parent when choosing whether to draw `Query ..> QueryInstance`; that choice may have been biased toward what the tool accepts.
+- One drawer, one judge, as before.
+- If the two faults are fixed against this repo, tinydb stops being held out and becomes development data.
+
+---
+
 ## 2026-12-22 — Run 5: second real repo, checked with no changes to the tool
 
 **Change under test:** none. The structure check as it stands after Run 3 and Run 4, on a repo it has never been run on. Baseline: Run 3's first run on itsdangerous (5 findings, all checker errors).
