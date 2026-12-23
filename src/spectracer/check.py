@@ -1,4 +1,10 @@
-"""Check a Mermaid diagram against a Python package.
+"""Check a Mermaid or PlantUML diagram against a Python package.
+
+A text with a line that starts with '@startuml' is PlantUML and is read by spectracer.plantuml (class and
+state diagrams); any other text is Mermaid, read by spectracer.mermaid. Both give the same diagram
+objects, so the check is the same. A PlantUML result has two more keys: "notation" ("plantuml") and
+"ignored" (how many constructs were read but carry no checked claim, by kind). Line numbers in a result
+and in an error are lines of the text as given.
 
 Two kinds of diagram are checked: class diagrams (classes, inheritance, "uses")
 and module diagrams (modules and their imports).
@@ -39,6 +45,7 @@ from pathlib import Path
 
 from .extract import extract
 from .behaviour import START, state_machines
+from . import plantuml
 from .mermaid import ClassDiagram, DiagramError, ModuleDiagram, StateDiagram, parse
 from .modules import extract_modules
 from .mypy_facts import MypyUnavailable, differences, mypy_facts
@@ -68,15 +75,23 @@ def _lean(payload: dict) -> dict:
     return json.loads(done.stdout)
 
 
-def _binder(kind: str, ids: list[str]):
+def is_plantuml(diagram_text: str) -> bool:
+    """True for a text with a line that starts with '@startuml'."""
+    return any(line.strip().startswith("@startuml") for line in diagram_text.splitlines())
+
+
+def _binder(kind: str, ids: list[str], notation: str = "mermaid"):
     """Bind a name as written to one id in the code: the id itself, or the one id that ends with it."""
     def bind(name: str) -> str:
         if name in ids:
             return name
         found = [i for i in ids if i.endswith("." + name)]
         if len(found) > 1:
+            short = name.split(".")[-1]
+            example = (f'class "{found[0]}" as {short}' if notation == "plantuml"
+                       else f'{"class " if kind == "class" else ""}{short}["{found[0]}"]')
             raise AmbiguousName(f"diagram {kind} {name!r} matches several in the code: {', '.join(found)}. "
-                                f'Name it in full, for example: {"class " if kind == "class" else ""}{name.split(".")[-1]}["{found[0]}"]')
+                                f'Name it in full, for example: {example}')
         return found[0] if found else name   # an unbound name is left as written and will be reported
     return bind
 
@@ -111,7 +126,8 @@ def _coverage(drawn: list[str], in_code: list[str]) -> dict:
 
 
 def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
-          facts: str | None = None, cross_check: bool | None = None, record: str | None = None) -> dict:
+          facts: str | None = None, cross_check: bool | None = None, record: str | None = None,
+          notations: str | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
     rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
@@ -126,12 +142,30 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     result, under "facts_source"; "legacy" writes results as they were written before Run 15,
     where a result made with the extractor has no such key (absent meant the extractor). With
     facts="ast" and record="legacy" a result is byte for byte what it was before Run 15.
-    The environment variable SPECTRACER_RECORD sets the default."""
-    diagram = parse(diagram_text)
+    The environment variable SPECTRACER_RECORD sets the default.
+
+    notations: "all" (the default since Run 16) also accepts PlantUML, recognised by a line that
+    starts with '@startuml'; "mermaid" reads every text as Mermaid, as before Run 16 (a PlantUML
+    text is then refused by the Mermaid parser). SPECTRACER_NOTATIONS sets the default."""
+    notations = notations or os.environ.get("SPECTRACER_NOTATIONS", "all")
+    if notations not in ("all", "mermaid"):
+        raise ValueError(f"notations must be 'all' or 'mermaid', not {notations!r}")
+    if notations == "all" and is_plantuml(diagram_text):
+        # the parser is used directly, so every line number is a line of the PlantUML text
+        diagram = plantuml.parse(diagram_text)
+        result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml")
+        result["notation"] = "plantuml"
+        result["ignored"] = plantuml.ignored_counts(diagram_text)
+        return result
+    return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid")
+
+
+def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None, cross_check: bool | None,
+           record: str | None, notation: str) -> dict:
     if isinstance(diagram, ModuleDiagram):
         return _check_modules(diagram, package_dir)
     if isinstance(diagram, StateDiagram):
-        return _check_states(diagram, package_dir)
+        return _check_states(diagram, package_dir, notation)
     uses = uses or os.environ.get("SPECTRACER_USES", "all")
     if uses not in ("all", "annotations"):
         raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
@@ -145,7 +179,7 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     if record not in ("all", "legacy"):
         raise ValueError(f"record must be 'all' or 'legacy', not {record!r}")
     try:
-        return _check_classes(diagram, package_dir, uses, facts, cross_check, record)
+        return _check_classes(diagram, package_dir, uses, facts, cross_check, record, notation)
     except MypyUnavailable as error:        # never a silent fall-back: say why mypy was needed, and both ways out
         if facts == "mypy":
             why = "" if chosen else "mypy is the default source of class links for a class diagram. "
@@ -157,7 +191,7 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
 
 
 def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all",
-                   source: str = "ast", cross_check: bool = False, record: str = "all") -> dict:
+                   source: str = "ast", cross_check: bool = False, record: str = "all", notation: str = "mermaid") -> dict:
     own = extract(package_dir)
     from_mypy = mypy_facts(package_dir) if source == "mypy" or cross_check else None
     facts = own if source == "ast" else from_mypy
@@ -176,7 +210,7 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         for call in mods["unresolved_calls"]:
             if owner.get(call["from"]):
                 doubt["uses"].setdefault(owner[call["from"]], []).append(f'unresolved call {call["text"]!r} ({call["file"]}:{call["line"]})')
-    bind = _binder("class", [c["id"] for c in facts["classes"]])
+    bind = _binder("class", [c["id"] for c in facts["classes"]], notation)
     bound = {name: bind(diagram.full_names.get(name, name)) for name in diagram.classes}
     drawn_uses = _unique([bound[a], bound[b]] for a, b in diagram.uses)
     payload = {
@@ -261,13 +295,14 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
     }
 
 
-def _check_states(diagram: StateDiagram, package_dir: str | Path) -> dict:
+def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str = "mermaid") -> dict:
     """States stand in for classes, transitions for "uses" links, and the start marker is
     one more state. A one-word label is sent as a link from the transition to the method.
     When the state machine has any "unknown" entry, every state (and the start marker) is
     uncertain for transitions. A label is never uncertain: a label with no fact is an error."""
     if not diagram.subject or "." not in diagram.subject:
-        raise SubjectNotFound("a state diagram must name its subject in a title block, as 'title: Class.field'")
+        raise SubjectNotFound("a state diagram must name its subject in a title line, as 'title Class.field'" if notation == "plantuml" else
+                              "a state diagram must name its subject in a title block, as 'title: Class.field'")
     class_name, _, field = diagram.subject.rpartition(".")
     machines = [m for m in state_machines(package_dir)
                 if m["field"] == field and (m["class"] == class_name or m["class"].split(".")[-1] == class_name)]
@@ -324,7 +359,7 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 2:
-        print("usage: python -m spectracer.check <diagram.mmd> <package-directory>", file=sys.stderr)
+        print("usage: python -m spectracer.check <diagram.mmd or diagram.puml> <package-directory>", file=sys.stderr)
         return 2
     try:
         result = check(Path(argv[0]).read_text(encoding="utf-8"), argv[1])

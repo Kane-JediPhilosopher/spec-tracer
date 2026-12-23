@@ -5,7 +5,8 @@ PlantUML diagram is checked exactly as its Mermaid equivalent would be. Anything
 subset is refused with the line number; nothing is skipped without being counted.
 
     parse(text)       -> ClassDiagram or StateDiagram
-    to_mermaid(text)  -> the same diagram in the Mermaid subset (for spectracer.check.check)
+    to_mermaid(text)  -> the same diagram in the Mermaid subset (how a PlantUML text was checked before Run 16;
+                         spectracer.check.check now takes the PlantUML text itself and calls parse)
     ignored(text)     -> the constructs that were read but carry no checked claim, one entry each
     ignored_counts(text) -> the same, counted by kind
 

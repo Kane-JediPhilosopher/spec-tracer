@@ -1,4 +1,5 @@
-"""Render a check result as a Markdown report for a person to review.
+"""Render a check result as a Markdown report for a person to review. The diagram may be Mermaid or
+PlantUML (see spectracer.check); for PlantUML the report names the notation and counts what was ignored.
 
 A drawn arrow is shown in one of three ways: confirmed (counted, a matching fact exists),
 not found (an error, under "In the diagram, not in the code"), or could not be confirmed
@@ -57,10 +58,14 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
         src = result["facts_source"]
         lines += [f"**Class links read by:** {src['tool']} {src['version']} ({src['build']} build; analysed as Python "
                   f"{src['python_version']} on {src['platform']}). Call sites are read by Spec Tracer's own code.", ""]
+    if result.get("notation") == "plantuml":
+        ignored = ", ".join(f"{count} {kind}" for kind, count in result["ignored"].items()) or "nothing"
+        lines += [f"**Notation:** PlantUML; line numbers in this report are lines of the PlantUML text. "
+                  f"Read in the diagram but not checked, by kind: {ignored}.", ""]
     if result["kind"] == "state":
         s = result["subject"]
         lines += [f"**Subject:** field `{s['field']}` of `{s['class']}`, whose values come from `{s['enum']}`.", ""]
-    lines += ["## Diagram", "", "~~~mermaid", diagram_text.strip(), "~~~", ""]
+    lines += ["## Diagram", "", "~~~plantuml" if result.get("notation") == "plantuml" else "~~~mermaid", diagram_text.strip(), "~~~", ""]
 
     cov = result["coverage"]
     lines += ["## Coverage", "", f"{cov['drawn']} of {cov['total']} {things} drawn."]
@@ -151,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         out = argv[i + 1]
         argv = argv[:i] + argv[i + 2:]
     if len(argv) != 2:
-        print("usage: python -m spectracer.report <diagram.mmd> <package-directory> [-o report.md]", file=sys.stderr)
+        print("usage: python -m spectracer.report <diagram.mmd or diagram.puml> <package-directory> [-o report.md]", file=sys.stderr)
         return 2
     try:
         text = Path(argv[0]).read_text(encoding="utf-8")
