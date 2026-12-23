@@ -1,0 +1,36 @@
+%% tenacity 9.2.1 (github.com/jd/tenacity, commit 4410996dd9a9), Apache-2.0. Held-out repo, Run 9.
+%% First draft, drawn by Claude (a separate agent) before running the check. Kept as drawn.
+%% Imports under "if TYPE_CHECKING" and the imports at the bottom of tenacity/__init__.py are drawn too.
+flowchart LR
+    tenacity["tenacity"] --> utils["tenacity._utils"]
+    tenacity --> after
+    tenacity --> before
+    tenacity --> before_sleep
+    tenacity --> nap
+    tenacity --> retry["tenacity.retry"]
+    tenacity --> stop
+    tenacity --> wait
+    tenacity --> aio["tenacity.asyncio"]
+    tenacity -.->|only if tornado is installed| tornadoweb
+    after --> tenacity
+    after --> utils
+    before --> tenacity
+    before --> utils
+    before_sleep --> tenacity
+    before_sleep --> utils
+    retry --> tenacity
+    retry --> utils
+    stop --> tenacity
+    stop --> utils
+    wait --> tenacity
+    wait --> utils
+    tornadoweb --> tenacity
+    tornadoweb --> utils
+    aio --> tenacity
+    aio --> utils
+    aio --> aretry["tenacity.asyncio.retry"]
+    aio --> retry
+    aio --> stop
+    aio --> wait
+    aretry --> tenacity
+    aretry --> utils

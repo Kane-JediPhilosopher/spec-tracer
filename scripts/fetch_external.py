@@ -21,6 +21,8 @@ PINNED = {
     "itsdangerous": ("pallets/itsdangerous", "096c8d42545d3b68ea21a4f890fb2b2d8979c0bd", "2.2.0", "BSD-3-Clause", "development"),
     "tinydb": ("msiemens/tinydb", "10644a0e07ad180c5b756aba272ee6b0dbd12df8", "v4.8.2", "MIT", "development; held out for Run 6"),
     "cachetools": ("tkem/cachetools", "c403f9f4185e58090b904c1915345b9ba46d5a08", "v5.5.2", "MIT", "development"),
+    "pyparsing": ("pyparsing/pyparsing", "01969ff3dd0e52a7cc104a5f231d4f370bde4a98", "pyparsing_3.0.9", "MIT", "held out (Run 9)"),
+    "tenacity": ("jd/tenacity", "4410996dd9a96864a2733ce0778bcaa112b72811", "9.2.1", "Apache-2.0", "held out (Run 9)"),
 }
 
 

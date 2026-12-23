@@ -1,0 +1,33 @@
+%% pyparsing 3.0.9 (github.com/pyparsing/pyparsing, tag pyparsing_3.0.9, commit 01969ff3dd0e), MIT. Held-out repo, Run 9.
+%% First draft, drawn by Claude (a separate agent) before running the check. Kept as drawn.
+%% Imports made inside functions (to avoid import cycles) are drawn too.
+flowchart LR
+    pyparsing["pyparsing"] --> util
+    pyparsing --> exceptions
+    pyparsing --> actions
+    pyparsing --> core
+    pyparsing --> results
+    pyparsing --> helpers
+    pyparsing --> unicode
+    pyparsing --> testing
+    pyparsing --> common
+    actions --> exceptions
+    actions --> util
+    actions -.->|inside OnlyOnce.__init__| core
+    common --> core
+    common --> helpers
+    core --> util
+    core --> exceptions
+    core --> actions
+    core --> results
+    core --> unicode
+    core -.->|inside run_tests| testing
+    core -.->|inside create_diagram| diagram
+    exceptions --> util
+    exceptions --> unicode
+    exceptions -.->|inside explain_exception| core
+    helpers --> pyparsing
+    helpers --> core
+    helpers --> util
+    testing --> core
+    diagram --> pyparsing

@@ -1,0 +1,220 @@
+%% pyparsing 3.0.9 (github.com/pyparsing/pyparsing, tag pyparsing_3.0.9, commit 01969ff3dd0e), MIT. Held-out repo, Run 9.
+%% First draft, drawn by Claude (a separate agent) from reading the package, before running the check. Kept as drawn.
+classDiagram
+    %% configuration and caches
+    __config_flags <|-- __compat__
+    __config_flags <|-- __diag__
+    class Diagnostics
+    class _UnboundedCache
+    class _FifoCache
+    class LRUMemo
+    class UnboundedMemo
+    class OpAssoc
+    class version_info
+
+    %% exceptions
+    ParseBaseException <|-- ParseException
+    ParseBaseException <|-- ParseFatalException
+    ParseFatalException <|-- ParseSyntaxException
+    class RecursiveGrammarException
+    ParseBaseException ..> ParserElement : explain, parser_element
+
+    %% results
+    ParseResults ..> _ParseResultsWithOffset
+    ParseResults ..> List
+
+    %% parser element hierarchy
+    ParserElement <|-- Token
+    ParserElement <|-- ParseExpression
+    ParserElement <|-- ParseElementEnhance
+    ParserElement <|-- _PendingSkip
+
+    Token <|-- Empty
+    Token <|-- NoMatch
+    Token <|-- Literal
+    Literal <|-- _SingleCharLiteral
+    Literal <|-- CaselessLiteral
+    Token <|-- Keyword
+    Keyword <|-- CaselessKeyword
+    Token <|-- CloseMatch
+    Token <|-- Word
+    Word <|-- _WordRegex
+    _WordRegex <|-- Char
+    Token <|-- Regex
+    Token <|-- QuotedString
+    Token <|-- CharsNotIn
+    Token <|-- White
+    Token <|-- PositionToken
+    PositionToken <|-- GoToColumn
+    PositionToken <|-- LineStart
+    PositionToken <|-- LineEnd
+    PositionToken <|-- StringStart
+    PositionToken <|-- StringEnd
+    PositionToken <|-- WordStart
+    PositionToken <|-- WordEnd
+
+    ParseExpression <|-- And
+    ParseExpression <|-- Or
+    ParseExpression <|-- MatchFirst
+    ParseExpression <|-- Each
+    Empty <|-- _ErrorStop
+
+    ParseElementEnhance <|-- IndentedBlock
+    Empty <|-- _Indent
+    Empty <|-- _IndentGreater
+    ParseElementEnhance <|-- AtStringStart
+    ParseElementEnhance <|-- AtLineStart
+    ParseElementEnhance <|-- FollowedBy
+    ParseElementEnhance <|-- PrecededBy
+    ParseElementEnhance <|-- Located
+    ParseElementEnhance <|-- NotAny
+    ParseElementEnhance <|-- _MultipleMatch
+    _MultipleMatch <|-- OneOrMore
+    _MultipleMatch <|-- ZeroOrMore
+    ParseElementEnhance <|-- Opt
+    ParseElementEnhance <|-- SkipTo
+    ParseElementEnhance <|-- Forward
+    ParseElementEnhance <|-- TokenConverter
+    TokenConverter <|-- Combine
+    TokenConverter <|-- Group
+    TokenConverter <|-- Dict
+    TokenConverter <|-- Suppress
+    FollowedBy <|-- _FB : local class in infix_notation
+
+    %% what ParserElement itself depends on
+    ParserElement ..> ParseResults : returns
+    ParserElement ..> ParseBaseException : catches
+    ParserElement ..> ParseException : raises
+    ParserElement ..> ParseFatalException
+    ParserElement ..> DebugActions
+    ParserElement ..> Diagnostics : suppressed warnings
+    ParserElement ..> __diag__
+    ParserElement ..> And : operator +
+    ParserElement ..> _ErrorStop : operator -
+    ParserElement ..> MatchFirst : operator |
+    ParserElement ..> Or : operator ^
+    ParserElement ..> Each : operator &
+    ParserElement ..> NotAny : operator ~
+    ParserElement ..> OneOrMore : operator []
+    ParserElement ..> ZeroOrMore : operator []
+    ParserElement ..> Opt : operator []
+    ParserElement ..> Suppress : suppress
+    ParserElement ..> SkipTo : ellipsis
+    ParserElement ..> _PendingSkip : ellipsis
+    ParserElement ..> Literal : default literal class
+    ParserElement ..> Forward : recursion memo key
+    ParserElement ..> Empty : parse_all
+    ParserElement ..> StringEnd : parse_all
+    ParserElement ..> _UnboundedCache : packrat cache
+    ParserElement ..> _FifoCache : packrat cache
+    ParserElement ..> LRUMemo : left-recursion memo
+    ParserElement ..> UnboundedMemo : left-recursion memo
+    ParserElement ..> pyparsing_test : run_tests
+
+    %% other dependencies
+    _PendingSkip ..> ParserElement : anchor
+    _PendingSkip ..> Empty
+    _PendingSkip ..> SkipTo
+    Literal ..> _SingleCharLiteral : swaps own class
+    Word ..> _WordRegex : swaps own class
+    ParseExpression ..> ParserElement : exprs
+    ParseExpression ..> Suppress
+    And ..> _ErrorStop
+    And ..> SkipTo
+    And ..> _PendingSkip
+    And ..> ParseSyntaxException : raises after error stop
+    And ..> ParseBaseException
+    And ..> IndentedBlock
+    Or ..> ParseException
+    Or ..> ParseFatalException
+    Or ..> And
+    MatchFirst ..> ParseException
+    MatchFirst ..> ParseFatalException
+    MatchFirst ..> And
+    Each ..> Opt
+    Each ..> ZeroOrMore
+    Each ..> OneOrMore
+    Each ..> _MultipleMatch
+    Each ..> Regex
+    Each ..> ParseResults
+    Each ..> ParseException
+    ParseElementEnhance ..> ParserElement : expr
+    ParseElementEnhance ..> Literal
+    ParseElementEnhance ..> Token
+    ParseElementEnhance ..> Suppress
+    ParseElementEnhance ..> RecursiveGrammarException : raises
+    IndentedBlock ..> _Indent
+    IndentedBlock ..> _IndentGreater
+    IndentedBlock ..> Opt
+    IndentedBlock ..> OneOrMore
+    IndentedBlock ..> StringEnd
+    IndentedBlock ..> Group
+    PrecededBy ..> Literal
+    PrecededBy ..> Keyword
+    PrecededBy ..> Word
+    PrecededBy ..> CharsNotIn
+    PrecededBy ..> PositionToken
+    PrecededBy ..> StringEnd
+    Opt ..> _NullToken : not-matched marker
+    SkipTo ..> ParseResults
+    Located ..> ParseResults
+    Forward ..> ParserElement
+    Combine ..> ParseResults
+    Group ..> ParseResults
+    Group ..> List
+    Dict ..> ParseResults
+    Dict ..> _ParseResultsWithOffset
+    Suppress ..> _PendingSkip
+    Suppress ..> NoMatch
+    Suppress ..> SkipTo
+
+    %% actions, common, testing
+    OnlyOnce ..> ParseException : raises
+    pyparsing_common ..> Word
+    pyparsing_common ..> Regex
+    pyparsing_common ..> Combine
+    pyparsing_common ..> Opt
+    pyparsing_common ..> ParseException
+    pyparsing_test ..> reset_pyparsing_context
+    pyparsing_test ..> TestParseResultsAsserts
+    reset_pyparsing_context ..> ParserElement
+    reset_pyparsing_context ..> Keyword
+    reset_pyparsing_context ..> __diag__
+    reset_pyparsing_context ..> __compat__
+    TestParseResultsAsserts ..> ParseException
+
+    %% unicode sets
+    class _lazyclassproperty
+    unicode_set <|-- pyparsing_unicode
+    unicode_set <|-- BasicMultilingualPlane
+    unicode_set <|-- Latin1
+    unicode_set <|-- LatinA
+    unicode_set <|-- LatinB
+    unicode_set <|-- Greek
+    unicode_set <|-- Cyrillic
+    unicode_set <|-- Chinese
+    unicode_set <|-- Japanese
+    unicode_set <|-- Kanji
+    unicode_set <|-- Hiragana
+    unicode_set <|-- Katakana
+    unicode_set <|-- Hangul
+    Chinese <|-- CJK
+    Japanese <|-- CJK
+    Hangul <|-- CJK
+    unicode_set <|-- Thai
+    unicode_set <|-- Arabic
+    unicode_set <|-- Hebrew
+    unicode_set <|-- Devanagari
+    Latin1 <|-- ExceptionWordUnicode
+    LatinA <|-- ExceptionWordUnicode
+    LatinB <|-- ExceptionWordUnicode
+    Greek <|-- ExceptionWordUnicode
+    Cyrillic <|-- ExceptionWordUnicode
+
+    %% railroad diagram support
+    class EachItem
+    class AnnotatedItem
+    ElementState ..> ParserElement : element
+    ElementState ..> EditablePartial : converted, parent
+    ConverterState ..> ElementState
+    ConverterState ..> EditablePartial

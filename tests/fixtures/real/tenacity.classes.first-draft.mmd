@@ -1,0 +1,116 @@
+%% tenacity 9.2.1 (github.com/jd/tenacity, commit 4410996dd9a9), Apache-2.0. Held-out repo, Run 9.
+%% First draft, drawn by Claude (a separate agent) from reading the package, before running the check. Kept as drawn.
+%% The asyncio package has four classes with the same short names as classes in tenacity.retry;
+%% they are drawn with an "async_" prefix and named in full.
+classDiagram
+    class async_retry_if_exception["tenacity.asyncio.retry.retry_if_exception"]
+    class async_retry_if_result["tenacity.asyncio.retry.retry_if_result"]
+    class async_retry_any["tenacity.asyncio.retry.retry_any"]
+    class async_retry_all["tenacity.asyncio.retry.retry_all"]
+    class retry_if_exception["tenacity.retry.retry_if_exception"]
+    class retry_if_result["tenacity.retry.retry_if_result"]
+    class retry_any["tenacity.retry.retry_any"]
+    class retry_all["tenacity.retry.retry_all"]
+
+    BaseAction <|-- RetryAction
+    BaseRetrying <|-- Retrying
+    BaseRetrying <|-- AsyncRetrying
+    BaseRetrying <|-- TornadoRetrying
+
+    retry_base <|-- _retry_never
+    retry_base <|-- _retry_always
+    retry_base <|-- retry_if_exception
+    retry_base <|-- retry_if_exception_cause_type
+    retry_base <|-- retry_if_result
+    retry_base <|-- retry_if_not_result
+    retry_base <|-- retry_any
+    retry_base <|-- retry_all
+    retry_if_exception <|-- retry_if_exception_type
+    retry_if_exception <|-- retry_if_not_exception_type
+    retry_if_exception <|-- retry_unless_exception_type
+    retry_if_exception <|-- retry_if_exception_message
+    retry_if_exception_message <|-- retry_if_not_exception_message
+    retry_base <|-- async_retry_base
+    async_retry_base <|-- async_retry_if_exception
+    async_retry_base <|-- async_retry_if_result
+    async_retry_base <|-- async_retry_any
+    async_retry_base <|-- async_retry_all
+
+    stop_base <|-- stop_any
+    stop_base <|-- stop_all
+    stop_base <|-- _stop_never
+    stop_base <|-- stop_when_event_set
+    stop_base <|-- stop_after_attempt
+    stop_base <|-- stop_after_delay
+    stop_base <|-- stop_before_delay
+
+    wait_base <|-- wait_fixed
+    wait_fixed <|-- wait_none
+    wait_base <|-- wait_random
+    wait_base <|-- wait_combine
+    wait_base <|-- wait_chain
+    wait_base <|-- wait_exception
+    wait_base <|-- wait_incrementing
+    wait_base <|-- wait_exponential
+    wait_exponential <|-- wait_random_exponential
+    wait_base <|-- wait_exponential_jitter
+
+    BaseRetrying ..> IterState : per-thread iteration state
+    BaseRetrying ..> RetryCallState : drives
+    BaseRetrying ..> AttemptManager : yields
+    BaseRetrying ..> RetryError : raises when stopped
+    BaseRetrying ..> RetryAction : next action
+    BaseRetrying ..> DoAttempt
+    BaseRetrying ..> DoSleep
+    BaseRetrying ..> TryAgain : explicit retry
+    BaseRetrying ..> Future : outcome
+    BaseRetrying ..> stop_base : stop strategy
+    BaseRetrying ..> wait_base : wait strategy
+    BaseRetrying ..> wait_none : default wait
+    BaseRetrying ..> retry_base : retry strategy
+    BaseRetrying ..> retry_if_exception_type : default retry
+    BaseRetrying ..> _RetryDecorated : wraps returns
+    Retrying ..> RetryCallState
+    Retrying ..> DoAttempt
+    Retrying ..> DoSleep
+    AsyncRetrying ..> RetryCallState
+    AsyncRetrying ..> AttemptManager
+    AsyncRetrying ..> DoAttempt
+    AsyncRetrying ..> DoSleep
+    AsyncRetrying ..> RetryError
+    AsyncRetrying ..> _RetryDecorated
+    AsyncRetrying ..> retry_if_exception_type : default retry
+    TornadoRetrying ..> RetryCallState
+    TornadoRetrying ..> DoAttempt
+    TornadoRetrying ..> DoSleep
+    RetryCallState ..> BaseRetrying : retry_object
+    RetryCallState ..> Future : outcome
+    RetryCallState ..> RetryAction : next_action
+    AttemptManager ..> RetryCallState
+    RetryError ..> Future : last_attempt
+    RetryError ..> TryAgain
+    IterState ..> RetryCallState
+    _AsyncRetryDecorator ..> _RetryDecorated
+    _RetryDecorated ..> BaseRetrying
+
+    retry_base ..> RetryCallState
+    retry_base ..> retry_all : and
+    retry_base ..> retry_any : or
+    retry_any ..> retry_base : combines
+    retry_all ..> retry_base : combines
+    async_retry_base ..> async_retry_all : and
+    async_retry_base ..> async_retry_any : or
+    async_retry_any ..> retry_base : combines
+    async_retry_all ..> retry_base : combines
+    stop_base ..> RetryCallState
+    stop_base ..> stop_all : and
+    stop_base ..> stop_any : or
+    stop_any ..> stop_base : combines
+    stop_all ..> stop_base : combines
+    wait_base ..> RetryCallState
+    wait_base ..> wait_combine : add
+    wait_combine ..> wait_base : combines
+    wait_chain ..> wait_base : chains
+
+    class sleep_using_event
+    class LoggerProtocol

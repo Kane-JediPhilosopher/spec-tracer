@@ -1,0 +1,149 @@
+%% pyparsing 3.0.9 (github.com/pyparsing/pyparsing, tag pyparsing_3.0.9, commit 01969ff3dd0e), MIT. Held-out repo, Run 9.
+%% PUBLISHED diagram: docs/pyparsing_class_diagram.puml (PlantUML, rendered as docs/pyparsing_class_diagram.svg),
+%% titled "Class Diagram, pyparsing 3.0.9, May, 2022". Transcribed by hand to the supported Mermaid subset by Claude.
+%% Transcription notes (every place a choice or guess was made):
+%%  1. Members (attributes, methods, "operator + () -> And" lines) are dropped: the subset has no class members.
+%%     The return types written in the operator member lines are therefore NOT transcribed as arrows.
+%%  2. The pseudo-classes "globals" (package core) and " " (package common) only list module-level functions
+%%     and constants; they are not classes and are dropped. GUESS: two of the "globals" members are written
+%%     "class OpAssoc" and "class IndentedBlock"; they are transcribed as classes with no arrows.
+%%  3. GUESS: "class List" written inside ParseResults, and "class Kanji / Hiragana / Katakana" written inside
+%%     Japanese, are transcribed as classes with no arrows (the source draws nesting, which has no arrow here).
+%%  4. Packages (core, common, unicode), notes, colours, "hide" settings and the four hidden layout arrows are dropped.
+%%  5. The two arrows commented out in the source (ParseElementEnhance ---> ParserElement,
+%%     ParseExpression ---> "*" ParserElement) are NOT transcribed.
+%%  6. "class Group" is declared twice in the source; declared once here.
+%%  7. Arrow length (<|-- / <|--- / <|----) only affects layout; all are inheritance.
+%%  8. Names are kept exactly as published, including "_PositionToken" and "unicode_set".
+%%  9. CloseMatch, CaselessLiteral, NotAny and CJK appear in the source only in arrows; same here.
+classDiagram
+    class OpAssoc
+    class IndentedBlock
+    class ParseResults
+    class List
+    class ParseBaseException
+    class ParseException
+    class ParseFatalException
+    class ParseSyntaxException
+    ParseBaseException <|-- ParseException
+    ParseBaseException <|-- ParseFatalException
+    ParseFatalException <|-- ParseSyntaxException
+    class ParserElement
+    class Token
+    class ParseExpression
+    class ParseElementEnhance
+    class _PositionToken
+    class Char
+    class White
+    class Word
+    class Keyword
+    class CaselessKeyword
+    class Empty
+    class Literal
+    class Regex
+    class NoMatch
+    class CharsNotIn
+    class QuotedString
+    class And
+    class Or
+    class MatchFirst
+    class Each
+    class OneOrMore
+    class ZeroOrMore
+    class SkipTo
+    class Group
+    class Forward
+    class LineStart
+    class LineEnd
+    class StringStart
+    class StringEnd
+    class WordStart
+    class WordEnd
+    class _MultipleMatch
+    class FollowedBy
+    class PrecededBy
+    class AtLineStart
+    class AtStringStart
+    class TokenConverter
+    class Located
+    class Opt
+    class Combine
+    class Dict
+    class Suppress
+    ParserElement <|-- Token
+    ParserElement <|-- ParseExpression
+    Token <|-- _PositionToken
+    ParserElement <|-- ParseElementEnhance
+    Token <|-- Empty
+    Token <|-- CloseMatch
+    Token <|-- NoMatch
+    Token <|-- Literal
+    Token <|-- Word
+    Token <|-- Keyword
+    Token <|-- Regex
+    Token <|-- CharsNotIn
+    Token <|-- White
+    Token <|-- QuotedString
+    Word <|-- Char
+    Literal <|-- CaselessLiteral
+    Keyword <|-- CaselessKeyword
+    ParseExpression <|-- And
+    ParseExpression <|-- Or
+    ParseExpression <|-- MatchFirst
+    ParseExpression <|-- Each
+    ParseElementEnhance <|-- SkipTo
+    ParseElementEnhance <|-- Forward
+    ParseElementEnhance <|-- Located
+    ParseElementEnhance <|-- _MultipleMatch
+    _MultipleMatch <|-- OneOrMore
+    _MultipleMatch <|-- ZeroOrMore
+    ParseElementEnhance <|-- NotAny
+    ParseElementEnhance <|-- FollowedBy
+    ParseElementEnhance <|-- PrecededBy
+    ParseElementEnhance <|-- Opt
+    ParseElementEnhance <|-- TokenConverter
+    ParseElementEnhance <|-- AtStringStart
+    ParseElementEnhance <|-- AtLineStart
+    TokenConverter <|-- Group
+    TokenConverter <|-- Dict
+    TokenConverter <|-- Suppress
+    TokenConverter <|-- Combine
+    _PositionToken <|-- LineStart
+    _PositionToken <|-- LineEnd
+    _PositionToken <|-- WordStart
+    _PositionToken <|-- WordEnd
+    _PositionToken <|-- StringStart
+    _PositionToken <|-- StringEnd
+    class unicode_set
+    class Latin1
+    class LatinA
+    class LatinB
+    class BasicMultilingualPlane
+    class Chinese
+    class Thai
+    class Japanese
+    class Kanji
+    class Hiragana
+    class Katakana
+    class Greek
+    class Hangul
+    class Arabic
+    class Devanagari
+    class Hebrew
+    class Cyrillic
+    unicode_set <|-- Latin1
+    unicode_set <|-- LatinA
+    unicode_set <|-- LatinB
+    unicode_set <|-- BasicMultilingualPlane
+    unicode_set <|-- Greek
+    unicode_set <|-- Cyrillic
+    unicode_set <|-- Chinese
+    unicode_set <|-- Japanese
+    unicode_set <|-- Hangul
+    Chinese <|-- CJK
+    Japanese <|-- CJK
+    Hangul <|-- CJK
+    unicode_set <|-- Thai
+    unicode_set <|-- Arabic
+    unicode_set <|-- Hebrew
+    unicode_set <|-- Devanagari
