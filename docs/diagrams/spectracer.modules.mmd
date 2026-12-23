@@ -5,6 +5,8 @@ flowchart LR
     check --> mermaid
     check --> modules
     check --> behaviour
+    check --> mypy_facts
+    mypy_facts --> extract
     plantuml --> mermaid
     behaviour --> extract
     modules --> extract

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from .behaviour import slice_field
-from .check import AmbiguousName, SubjectNotFound, check
+from .check import AmbiguousName, MypyUnavailable, SubjectNotFound, check
 from .mermaid import DiagramError
 from .metrics import package_metrics
 from .summary import checkability
@@ -50,6 +50,10 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
         label,
         "",
     ]
+    if "facts_source" in result:
+        src = result["facts_source"]
+        lines += [f"**Class links read by:** {src['tool']} {src['version']} ({src['build']} build; analysed as Python "
+                  f"{src['python_version']} on {src['platform']}). Call sites are read by Spec Tracer's own code.", ""]
     if result["kind"] == "state":
         s = result["subject"]
         lines += [f"**Subject:** field `{s['field']}` of `{s['class']}`, whose values come from `{s['enum']}`.", ""]
@@ -90,6 +94,13 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
     if result["kind"] == "state" and result["unknown"]:
         lines += ["Because of the items above, the list of transitions the code allows may be incomplete.", ""]
 
+    if "cross_check" in result:
+        lines += ["## Cross-check of the two sources of class links", "",
+                  "Links between classes of the package that only one source has. Not part of the verdict.", ""]
+        for side, name in (("only_extractor", "Spec Tracer's extractor"), ("only_mypy", "mypy")):
+            found = [f"- {_edge(kind, item['edge'])} ({item['at']})" for kind in ("inherits", "uses") for item in result["cross_check"][side][kind]]
+            found += [f"- class: {name_}" for name_ in result["cross_check"][side]["classes"]]
+            lines += [f"Only {name} has:", ""] + (found or ["None."]) + [""]
     lines += ["## Unchecked labels", ""]
     lines += [f"- {l['from']} to {l['to']}: \"{l['label']}\" (diagram line {l['line']}) — unverified" for l in result["unchecked_labels"]] or ["None."]
     lines.append("")
@@ -142,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         text = Path(argv[0]).read_text(encoding="utf-8")
         result = check(text, argv[1])
-    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError) as error:
+    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError, MypyUnavailable) as error:
         print(f"spectracer: {error}", file=sys.stderr)
         return 2
     report = render(result, text, Path(argv[0]).name, argv[1])

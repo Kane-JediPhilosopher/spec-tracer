@@ -22,6 +22,10 @@ Python's part is to tell Lean which elements are uncertain:
                              of its methods has a call site that could not be resolved
   import from a module       the module calls importlib.import_module or __import__
   transition of a field      the state machine for the field has any "unknown" entry
+
+Class links (inherits, uses) come from spectracer.extract by default. With facts="mypy" (or
+SPECTRACER_FACTS=mypy) they come from mypy instead (see mypy_facts.py); the result then says so
+under "facts_source". Module imports, call sites and state machines always come from our own code.
 """
 from __future__ import annotations
 
@@ -35,6 +39,7 @@ from .extract import extract
 from .behaviour import START, state_machines
 from .mermaid import ClassDiagram, DiagramError, ModuleDiagram, StateDiagram, parse
 from .modules import extract_modules
+from .mypy_facts import MypyUnavailable, differences, mypy_facts
 
 _DEFAULT_CHECKER = Path(__file__).resolve().parents[2] / "lean" / ".lake" / "build" / "bin" / "spectracer-check"
 
@@ -103,10 +108,17 @@ def _coverage(drawn: list[str], in_code: list[str]) -> dict:
     }
 
 
-def check(diagram_text: str, package_dir: str | Path, uses: str | None = None) -> dict:
+def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
+          facts: str | None = None, cross_check: bool | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
-    rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default."""
+    rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
+
+    facts (class diagrams only): "ast" (the default) reads class links with our extractor;
+    "mypy" reads them with mypy, which must be installed (MypyUnavailable otherwise; there is
+    no fall-back). The environment variable SPECTRACER_FACTS sets the default.
+    cross_check (class diagrams only): also list, under "cross_check", the links that only one
+    of the two sources has. Needs mypy. SPECTRACER_CROSS_CHECK=1 sets the default."""
     diagram = parse(diagram_text)
     if isinstance(diagram, ModuleDiagram):
         return _check_modules(diagram, package_dir)
@@ -115,19 +127,30 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None) -
     uses = uses or os.environ.get("SPECTRACER_USES", "all")
     if uses not in ("all", "annotations"):
         raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
-    return _check_classes(diagram, package_dir, uses)
+    facts = facts or os.environ.get("SPECTRACER_FACTS", "ast")
+    if facts not in ("ast", "mypy"):
+        raise ValueError(f"facts must be 'ast' or 'mypy', not {facts!r}")
+    if cross_check is None:
+        cross_check = os.environ.get("SPECTRACER_CROSS_CHECK", "") == "1"
+    return _check_classes(diagram, package_dir, uses, facts, cross_check)
 
 
-def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all") -> dict:
-    facts = extract(package_dir)
+def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all",
+                   source: str = "ast", cross_check: bool = False) -> dict:
+    own = extract(package_dir)
+    from_mypy = mypy_facts(package_dir) if source == "mypy" or cross_check else None
+    facts = own if source == "ast" else from_mypy
+    compared = differences(own, from_mypy) if cross_check else None
     # Where a link from a class could be hiding, by kind of link: class -> the places.
     doubt: dict[str, dict[str, list[str]]] = {"inherits": {}, "uses": {}}
     for u in facts["unknown"]:
-        doubt[u["kind"]].setdefault(u["from"], []).append(f'unresolved name {u["text"]!r} ({u["file"]}:{u["line"]})')
+        if uses == "annotations" and u.get("via") == "reference":
+            continue            # (mypy facts only) something unknown in code cannot hide an annotation
+        doubt[u["kind"]].setdefault(u["from"], []).append(f'{u.get("why", "unresolved name")} {u["text"]!r} ({u["file"]}:{u["line"]})')
     if uses == "annotations":
         facts["uses"] = [e for e in facts["uses"] if e["via"] == "annotation"]
     else:       # a call cannot hide an annotation, so call sites count only under the "all" rule
-        mods = extract_modules(package_dir, facts)
+        mods = extract_modules(package_dir, own)      # call sites are always read by our own code
         owner = {f["id"]: f["class"] for f in mods["functions"]}
         for call in mods["unresolved_calls"]:
             if owner.get(call["from"]):
@@ -154,7 +177,7 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
 
     drawn = set(payload["diagram"]["classes"])
     where = {(e["from"], e["to"]): f'{e["file"]}:{e["line"]}' for e in facts["inherits"] + facts["uses"]}
-    return {
+    result = {
         "kind": "class",
         "uses_rule": uses,
         "conforms": findings["conforms"],
@@ -178,6 +201,11 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         "unchecked_labels": diagram.unchecked_labels,
         "coverage": _coverage(payload["diagram"]["classes"], payload["code"]["classes"]),
     }
+    if source != "ast":         # absent means our extractor, so that results with the switch off are unchanged
+        result["facts_source"] = {**facts["source"], **facts["notes"]}
+    if compared is not None:
+        result["cross_check"] = compared
+    return result
 
 
 def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
@@ -277,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         result = check(Path(argv[0]).read_text(encoding="utf-8"), argv[1])
-    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError) as error:
+    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError, MypyUnavailable) as error:
         print(f"spectracer: {error}", file=sys.stderr)
         return 2
     json.dump(result, sys.stdout, indent=2)

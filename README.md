@@ -24,6 +24,16 @@ Rule for all three: everything drawn must exist in the code; between drawn eleme
 
 Spec Tracer's own diagrams, checked by itself, are in `docs/diagrams/`.
 
+### Class links from mypy (optional, off by default)
+
+For class diagrams, the links between classes can be read by mypy instead of by Spec Tracer's own extractor. Module imports, call sites and state machines are always read by Spec Tracer's own code, and the verdict still comes from the Lean checker.
+
+    uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"    # exactly this version, pure-Python build
+    SPECTRACER_FACTS=mypy PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd> <package-dir>
+    SPECTRACER_CROSS_CHECK=1 ...        # also list the links only one of the two sources has
+
+In Python: `check(text, package_dir, facts="mypy", cross_check=True)`. A result made with mypy says so under `facts_source`; a result without that key was made with the extractor. If mypy is asked for and is missing, is another version, or is the compiled build, the check stops with an error; it never falls back. The analysed code is not imported or run, no cache is written, and no mypy configuration is read (not from the analysed project, not from the current directory, not from `MYPYPATH`). mypy analyses for the Python version and platform it runs on, and the result records both. Each check takes a few seconds longer.
+
 ## Related work
 
 [Archify](https://github.com/tt-a1i/archify) is the closest existing tool: it has an agent draw architecture, class and lifecycle diagrams from a repository, validates them locally with no model involved, and renders them well. Spec Tracer shares that shape (an LLM drafts, deterministic code validates) and differs in what the validation establishes: Archify checks that cited files and lines exist, while Spec Tracer compares each drawn element with facts extracted from the code. Archify is used here as the outside reference in evaluations (Run Log, Run 1); none of its code is included.
