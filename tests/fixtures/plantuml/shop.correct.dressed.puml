@@ -1,0 +1,33 @@
+@startuml
+hide empty members
+class Order #ffffff
+interface AuditLog <<log>>
+PaymentGateway <|--- CardGateway
+OrderService .right.> PaymentGateway : charges through
+' The same diagram as shop.correct.puml, with everything the parser ignores and counts added to it.
+package services {
+    Order <.. OrderService
+}
+OrderService .up.> AuditLog
+skinparam class {
+    BackgroundColor PaleGreen
+}
+left to right direction
+title The shop
+note as N1
+  Not a claim.
+  OrderService *-- Order
+end note
+note right of Order : also not a claim
+class Order {
+    status
+    pay()
+}
+Order : total()
+namespace shop.gateway {
+    abstract class PaymentGateway
+    class "CardGateway"
+}
+AuditLog -[hidden]-> Order
+class " "
+@enduml

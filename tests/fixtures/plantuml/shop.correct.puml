@@ -1,0 +1,9 @@
+@startuml
+' Hand-written, correct picture of the main shop classes. PlantUML rewrite of ../shop.correct.mmd, line for line.
+class Order
+class AuditLog
+PaymentGateway <|-- CardGateway
+OrderService ..> PaymentGateway : charges through
+OrderService ..> Order
+OrderService ..> AuditLog
+@enduml

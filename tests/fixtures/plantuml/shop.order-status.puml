@@ -1,0 +1,12 @@
+@startuml
+title Order.status
+' PlantUML rewrite of ../shop.order-status.mmd; each statement is on the line it has there.
+hide empty description
+' Hand-written from reading the guards in shop/models.py.
+[*] --> NEW
+NEW --> PAID : pay
+PAID -right-> SHIPPED : ship
+NEW ---> CANCELLED : cancel
+PAID -> CANCELLED : cancel
+CANCELLED --> CANCELLED : cancel
+@enduml

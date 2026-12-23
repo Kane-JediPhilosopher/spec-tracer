@@ -1,0 +1,18 @@
+@startuml
+title Ticket.phase
+' PlantUML rewrite of ../flows.ticket-phase.mmd; each statement is on the line it has there.
+
+' Hand-written from reading flows/ticket.py.
+[*] --> OPEN
+OPEN --> ACTIVE : start
+BLOCKED -up-> ACTIVE : start
+ACTIVE --> BLOCKED : block
+ACTIVE --> DONE : finish
+BLOCKED --> DONE : finish
+OPEN -d-> DONE : archive
+DONE --> ARCHIVED : archive
+DONE --> OPEN : reopen
+ARCHIVED --> OPEN : reopen
+state "Waiting to be picked up" as OPEN
+note right of DONE : may be reopened
+@enduml
