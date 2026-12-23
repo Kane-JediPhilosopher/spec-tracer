@@ -1,0 +1,17 @@
+---
+title: Protocol.state
+---
+stateDiagram-v2
+    %% websockets 17.4, https://github.com/python-websockets/websockets, commit 625a59ed613ac60e60d577dd64b8641d59ecb2b1, BSD-3-Clause.
+    %% First draft, drawn by reading src/websockets/protocol.py, client.py and server.py only, before the tool was run on this field (Run 19). Not edited afterwards.
+    %% Protocol starts OPEN by default; ClientProtocol and ServerProtocol pass CONNECTING.
+    [*] --> OPEN
+    [*] --> CONNECTING
+    CONNECTING --> OPEN : parse
+    CONNECTING --> OPEN : send_response
+    OPEN --> CLOSING : send_close
+    OPEN --> CLOSING : fail
+    OPEN --> CLOSING : recv_frame
+    CONNECTING --> CLOSED : discard
+    OPEN --> CLOSED : discard
+    CLOSING --> CLOSED : discard

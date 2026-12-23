@@ -47,6 +47,38 @@ argument of state_machines, or the environment variable SPECTRACER_STATE_VALUES:
   "not_plain_words"; a Mermaid diagram cannot draw such a state, so it shows up
   as not drawn. A name that would collide with another state or with the start
   marker is replaced by the constant's dotted name or the quoted string.
+
+How Enums are read (Run 19). The switch is the "enums" argument of state_machines,
+or the environment variable SPECTRACER_STATE_ENUMS:
+  "plain"  exactly as in Run 18: a member is a name bound on its own line
+           (A = 1), and a member is reached only as Enum.MEMBER, with the Enum
+           named directly, through an import, or as Owner.Nested;
+  "full"   (the default) also:
+    - members bound by unpacking on one line of the Enum's body:
+      A, B, C = range(3);  A, B = 1, 2;  (A, B) = ...;  [A, B] = ...;
+      A, *REST = range(4)  (one starred name). The right-hand side must have a
+      length that can be read off the code: a tuple or list display with no
+      starred element, a string or bytes literal, or range(...) with integer
+      literals (and "range" not rebound in the module or the Enum's body), and
+      the length must fit the targets. Otherwise the names are not taken as
+      members: every state field of that Enum gets an "unknown" entry of kind
+      "enum-member" for the statement, and a write of such a name is an
+      "unknown" entry of kind "write". They are never added to the states; the
+      machine lists them apart, under "unread_members".
+    - a member reached through the object or the class: self.Status.X,
+      cls.Status.X, type(self).Status.X, self.__class__.Status.X and
+      Owner.Status.X, where Status is, in the class or the nearest ancestor (in
+      the package) that binds the name, an Enum class defined in the class body
+      or a name bound there once to an Enum class (Status = SomeEnum). "cls" is
+      accepted in a method whose first parameter is cls, or where the method
+      binds it exactly once as cls = type(self) or cls = self.__class__.
+      In a class body, Status.X with Status bound in that body means that
+      binding, not a module-level Status.
+      Not read, so the write stays "unknown": the name is bound more than once
+      or in another way in the class, is assigned as an attribute anywhere in
+      the package, or is bound again in the body of any subclass.
+  The switch has no effect when the values switch is "enum": that setting is
+  exactly the behaviour before Run 18.
 """
 from __future__ import annotations
 
@@ -63,6 +95,7 @@ _LOOPS = (ast.For, ast.AsyncFor, ast.While)
 _UNSET = "<unset>"
 START = "[*]"
 _VALUE_MODES = ("enum", "named")
+_ENUM_MODES = ("plain", "full")
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
@@ -175,6 +208,13 @@ def _value_mode(values: str | None) -> str:
     return chosen
 
 
+def _enum_mode(enums: str | None) -> str:
+    chosen = enums if enums is not None else (os.environ.get("SPECTRACER_STATE_ENUMS") or "full")
+    if chosen not in _ENUM_MODES:
+        raise ValueError(f"state enums must be one of {_ENUM_MODES}, not {chosen!r}")
+    return chosen
+
+
 def _literal(expr: ast.expr | None) -> tuple[str, object] | None:
     """("str", text) or ("int", number) for a string or integer literal. True and False are not integers here."""
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub) and isinstance(expr.operand, ast.Constant) \
@@ -183,6 +223,68 @@ def _literal(expr: ast.expr | None) -> tuple[str, object] | None:
     if isinstance(expr, ast.Constant) and type(expr.value) in (str, int):
         return ("str" if type(expr.value) is str else "int"), expr.value
     return None
+
+
+def _static_length(value: ast.expr, range_ok: bool) -> int | None:
+    """How many items unpacking this expression gives, when that can be read off the code."""
+    if isinstance(value, (ast.Tuple, ast.List)):
+        return None if any(isinstance(e, ast.Starred) for e in value.elts) else len(value.elts)
+    if isinstance(value, ast.Constant) and type(value.value) in (str, bytes):
+        return len(value.value)
+    if range_ok and isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "range" \
+            and not value.keywords and 1 <= len(value.args) <= 3:
+        args = [_literal(a) for a in value.args]
+        if all(a and a[0] == "int" for a in args) and (len(args) < 3 or args[2][1] != 0):
+            return len(range(*[a[1] for a in args]))
+    return None
+
+
+def _unpacked(target: ast.Tuple | ast.List, value: ast.expr, range_ok: bool) -> tuple[list[str], bool]:
+    """The names bound by "A, B, *C = value" in source order, and whether the statement can be read:
+    plain names only, at most one of them starred, and a value whose length is known and fits."""
+    flat = [e.value if isinstance(e, ast.Starred) else e for e in target.elts]
+    stars = sum(isinstance(e, ast.Starred) for e in target.elts)
+    if not all(isinstance(e, ast.Name) for e in flat):
+        stored = [n for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+        return [n.id for n in sorted(stored, key=lambda n: (n.lineno, n.col_offset))], False
+    length = _static_length(value, range_ok)
+    fits = length is not None and (length == len(flat) if not stars else stars == 1 and length >= len(flat) - 1)
+    return [e.id for e in flat], fits
+
+
+def _cls_names(func: ast.AST) -> set[int]:
+    """ids of the Name nodes "cls" in a method that stand for the class of self: the method's first
+    parameter is cls, or it binds cls exactly once, as cls = type(self) or cls = self.__class__."""
+    args = func.args.posonlyargs + func.args.args
+    first = args[0].arg if args else None
+    bound = _scope_bindings(func.body).get("cls", 0)
+    others = {a.arg for a in args[1:] + func.args.kwonlyargs} | {a.arg for a in (func.args.vararg, func.args.kwarg) if a}
+    ok = first == "cls" and bound == 0
+    if first == "self" and bound == 1 and "cls" not in others:
+        for sub in ast.walk(func):
+            if isinstance(sub, ast.Assign) and len(sub.targets) == 1 and isinstance(sub.targets[0], ast.Name) \
+                    and sub.targets[0].id == "cls" and _is_type_of_self(sub.value):
+                ok = True
+    if not ok:
+        return set()
+    out: set[int] = set()
+    todo: list[ast.AST] = list(func.body)
+    while todo:                                           # not into nested functions and classes: cls may mean something else there
+        sub = todo.pop()
+        if isinstance(sub, (*_FUNC, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(sub, ast.Name) and sub.id == "cls":
+            out.add(id(sub))
+        todo += list(ast.iter_child_nodes(sub))
+    return out
+
+
+def _is_type_of_self(expr: ast.AST) -> bool:
+    """type(self) or self.__class__"""
+    if isinstance(expr, ast.Attribute):
+        return expr.attr == "__class__" and isinstance(expr.value, ast.Name) and expr.value.id == "self"
+    return isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "type" and not expr.keywords \
+        and len(expr.args) == 1 and isinstance(expr.args[0], ast.Name) and expr.args[0].id == "self"
 
 
 def _scope_bindings(body: list[ast.stmt]) -> dict[str, int]:
@@ -253,19 +355,42 @@ def _head_name(expr: ast.expr) -> ast.expr:
     return expr
 
 
-def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
+def state_machines(root: str | Path, values: str | None = None, enums: str | None = None) -> list[dict]:
     """values: "enum" for Enum members only (the behaviour before Run 18), "named" to accept
     constants, string literals and aliases of Enum members as well. None: read
-    SPECTRACER_STATE_VALUES, and use "named" when it is not set."""
+    SPECTRACER_STATE_VALUES, and use "named" when it is not set.
+    enums: "plain" to read Enums as in Run 18, "full" to read members bound by one-line unpacking
+    and members reached through the object or class (self.Status.X) as well. None: read
+    SPECTRACER_STATE_ENUMS, and use "full" when it is not set. Ignored when values is "enum"."""
     wide = _value_mode(values) == "named"
+    full_enums = _enum_mode(enums) == "full" and wide
     facts, files = _load(root)
     class_ids = {c["id"] for c in facts["classes"]}
     enum_ids = {e["from"] for e in facts["inherits"] if e["to"].split(".")[-1] in _ENUM_BASES}
     members: dict[str, list[str]] = {}
+    doubtful: dict[str, list[str]] = {}          # enum id -> names bound in its body by a statement that cannot be read ("full" only)
+    doubt_at: dict[str, list[dict]] = {}         # enum id -> the "unknown" entry for each such statement
     for f, cid, node in _classes(files):
-        if cid in enum_ids:
+        if cid in enum_ids and not full_enums:
             members[cid] = [t.id for stmt in node.body if isinstance(stmt, ast.Assign) for t in stmt.targets
                             if isinstance(t, ast.Name) and not t.id.startswith("_")]
+        elif cid in enum_ids:
+            range_ok = "range" not in _scope_bindings(f["tree"].body) and "range" not in _scope_bindings(node.body)
+            members[cid] = []
+            for stmt in node.body:
+                for t in stmt.targets if isinstance(stmt, ast.Assign) else []:
+                    if isinstance(t, ast.Name):
+                        if not t.id.startswith("_"):
+                            members[cid].append(t.id)
+                    elif isinstance(t, (ast.Tuple, ast.List)):
+                        names, readable = _unpacked(t, stmt.value, range_ok)
+                        names = [n for n in names if not n.startswith("_")]
+                        if readable:
+                            members[cid] += names
+                        elif names:
+                            doubtful.setdefault(cid, []).extend(names)
+                            doubt_at.setdefault(cid, []).append({"kind": "enum-member", "method": None, "text": ast.unparse(stmt)[:100],
+                                                                 "file": f["rel"], "line": stmt.lineno})
     parents: dict[str, list[str]] = {}
     for e in facts["inherits"]:
         if e["internal"]:
@@ -284,8 +409,10 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
 
     all_imports = {g["module"]: g["imports"] for g in files}
 
-    def enum_member(expr: ast.expr | None, f) -> tuple[str, str] | None:
-        """(enum class id, member name) when expr is written as Enum.MEMBER."""
+    def enum_member(expr: ast.expr | None, f, table: dict[str, list[str]] | None = None) -> tuple[str, str] | None:
+        """(enum class id, member name) when expr is written as Enum.MEMBER. table: where the member
+        names are looked up (the members, unless asked for the names that could not be read)."""
+        table = members if table is None else table
         name = _dotted(expr) if expr is not None else None
         if not name or "." not in name:
             return None
@@ -295,7 +422,7 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
         if head in f["imports"]:
             candidates.append(_follow(f["imports"][head] + (f".{rest}" if rest else ""), members, all_imports))
         for candidate in candidates:
-            if candidate in members and member in members[candidate]:
+            if candidate in members and member in table.get(candidate, ()):
                 return candidate, member
         return None
 
@@ -312,6 +439,56 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
     consts: dict[str, tuple] = {}                         # "pkg.mod.NAME" -> ("val", (kind, value)) or ("enum", enum id, member)
     class_consts: dict[str, dict[str, tuple]] = {}        # class id -> NAME -> (kind, value)
     class_bound: dict[str, dict[str, int]] = {}           # class id -> names bound in the class body
+    class_enums: dict[str, dict[str, str]] = {}           # class id -> name bound in the class body -> enum id ("full" only)
+
+    def class_enum(owner_id: str, name: str, own_only: bool = False) -> str | None:
+        """The Enum that owner.name is: from the class itself, else the nearest ancestor that binds the name."""
+        for candidate in [owner_id] + ([] if own_only else ancestors(owner_id)):
+            if name in class_enums.get(candidate, {}):
+                return class_enums[candidate][name]
+            if name in class_bound.get(candidate, {}):
+                return None                               # bound there in a way that cannot be read
+        return None
+
+    def reached_member(expr: ast.expr | None, f, cid: str | None, in_class_body: bool, shadowed, cls_ok,
+                       table: dict[str, list[str]]) -> tuple[str, str] | None:
+        """(enum class id, member name) when expr is self.Status.X, cls.Status.X, type(self).Status.X,
+        Owner.Status.X or, in a class body, Status.X with Status bound in that body."""
+        if not isinstance(expr, ast.Attribute):
+            return None
+        owner, enum_id = expr.value, None
+        if isinstance(owner, ast.Name):
+            if in_class_body and cid and owner.id in class_bound.get(cid, {}):
+                enum_id = class_enum(cid, owner.id, True)
+        elif isinstance(owner, ast.Attribute):
+            base = owner.value
+            if (isinstance(base, ast.Name) and (base.id == "self" or id(base) in cls_ok)) or _is_type_of_self(base):
+                enum_id = class_enum(cid, owner.attr) if cid and not in_class_body else None
+            else:
+                dotted = _dotted(base)
+                head = dotted.partition(".")[0] if dotted else None
+                if dotted and id(_head_name(base)) not in shadowed and not (in_class_body and cid and head in class_bound.get(cid, {})):
+                    fulls = [f"{f['module']}.{dotted}"]
+                    if head in f["imports"]:
+                        fulls.append(f["imports"][head] + dotted[len(head):])
+                    for full_name in fulls:
+                        owner_id = _follow(full_name, class_ids, all_imports)
+                        if owner_id in class_ids:
+                            enum_id = class_enum(owner_id, owner.attr) if owner_id not in enum_ids else None
+                            break
+        return (enum_id, expr.attr) if enum_id and expr.attr in table.get(enum_id, ()) else None
+
+    def find_member(expr: ast.expr | None, f, cid: str | None = None, in_class_body: bool = False, shadowed=frozenset(),
+                    cls_ok=frozenset(), table: dict[str, list[str]] | None = None) -> tuple[str, str] | None:
+        """enum_member, and under "full" the members reached through the object or the class as well."""
+        if not full_enums:
+            return enum_member(expr, f)
+        table = members if table is None else table
+        if in_class_body and cid and isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) \
+                and expr.value.id in class_bound.get(cid, {}):
+            return reached_member(expr, f, cid, True, shadowed, cls_ok, table)      # a class body sees its own names first
+        return enum_member(expr, f, table) or reached_member(expr, f, cid, in_class_body, shadowed, cls_ok, table)
+
     if wide:
         stored_attrs = {sub.attr for g in files for sub in ast.walk(g["tree"])
                         if isinstance(sub, ast.Attribute) and isinstance(sub.ctx, (ast.Store, ast.Del))}
@@ -320,13 +497,42 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
                 if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id in ("setattr", "delattr") \
                         and len(sub.args) > 1 and isinstance(sub.args[1], ast.Constant) and isinstance(sub.args[1].value, str):
                     stored_attrs.add(sub.args[1].value)
+        if full_enums:
+            for g, cid, node in _classes(files):
+                class_bound[cid] = _scope_bindings(node.body)
+            for g, cid, node in _classes(files):
+                own = class_enums.setdefault(cid, {})
+                for stmt in node.body:                    # an Enum class defined in the class body
+                    if isinstance(stmt, ast.ClassDef) and f"{cid}.{stmt.name}" in members \
+                            and class_bound[cid].get(stmt.name) == 1 and stmt.name not in stored_attrs:
+                        own[stmt.name] = f"{cid}.{stmt.name}"
+                for name, value in _name_bindings(node.body):         # Status = SomeEnum
+                    dotted = _dotted(value)
+                    if not dotted or class_bound[cid].get(name) != 1 or name in stored_attrs:
+                        continue
+                    head, _, rest = dotted.partition(".")
+                    if head in class_bound[cid] and head != name:
+                        if not rest and head in own:      # a second name for an Enum of this class body
+                            own[name] = own[head]
+                        continue
+                    candidates = [f"{g['module']}.{dotted}"]
+                    if head in g["imports"]:
+                        candidates.append(_follow(g["imports"][head] + (f".{rest}" if rest else ""), members, all_imports))
+                    for candidate in candidates:
+                        if candidate in members:
+                            own[name] = candidate
+                            break
+            for cid, bound in class_bound.items():        # a subclass that rebinds Status makes self.Status unreadable
+                for ancestor in ancestors(cid):
+                    for name in bound:
+                        class_enums.get(ancestor, {}).pop(name, None)
         for g in files:
             counts = _scope_bindings(g["tree"].body)
             rebound = {n for sub in ast.walk(g["tree"]) if isinstance(sub, ast.Global) for n in sub.names}
             for name, value in _name_bindings(g["tree"].body):
                 if counts.get(name) != 1 or name in rebound or name in stored_attrs:
                     continue                              # not bound exactly once: its value cannot be read off the code
-                literal, alias = _literal(value), enum_member(value, g)
+                literal, alias = _literal(value), find_member(value, g)
                 if literal and name.isupper():
                     consts[f"{g['module']}.{name}"] = ("val", literal)
                 elif alias:
@@ -353,6 +559,7 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
             return enum_member(expr, f)
 
         shadowed = _shadowed(node) if wide else set()
+        cls_ok = {i for func in _methods(node).values() for i in _cls_names(func)} if full_enums else set()
 
         def class_const(owner_id: str, name: str) -> tuple | None:
             for candidate in [owner_id] + ancestors(owner_id):
@@ -360,10 +567,10 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
                     return "val", class_consts[candidate][name], f"{candidate}.{name}"
             return None
 
-        def named_value(expr: ast.expr | None, in_class_body: bool = False, f=f, cid=cid, shadowed=shadowed) -> tuple | None:
+        def named_value(expr: ast.expr | None, in_class_body: bool = False, f=f, cid=cid, shadowed=shadowed, cls_ok=cls_ok) -> tuple | None:
             """("enum", enum id, member) or ("val", (kind, value), constant id or None) for a value the
             switch lets through; None for anything else. With the switch at "enum" this is member_of."""
-            hit = member_of(expr)
+            hit = find_member(expr, f, cid, in_class_body, shadowed, cls_ok) if full_enums else member_of(expr)
             if hit:
                 return ("enum", *hit)
             if not wide or expr is None:
@@ -410,6 +617,10 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
                     by_field.setdefault(attr, set()).add(hit[1])
                 elif attr and hit:
                     by_value.setdefault(attr, []).append((*hit[1], name))
+                elif attr and doubtful:                   # a member whose definition could not be read: the field is still that Enum's
+                    doubt = find_member(value, f, cid, False, shadowed, cls_ok, doubtful)
+                    if doubt:
+                        by_field.setdefault(attr, set()).add(doubt[0])
         defaults = {}
         for stmt in node.body:
             target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else getattr(stmt, "target", None) if isinstance(stmt, ast.AnnAssign) else None
@@ -434,6 +645,16 @@ def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
             default = defaults.get(field)        # a default that is not a member of this Enum counts as no default
             found.append((field, _analyse(f, cid, node, methods, field, enum_id, members[enum_id], state_of,
                                           default[1] if default and default[0] == enum_id else None, wide)))
+            if enum_id in doubt_at:              # members that could not be read: said, not guessed
+                listed = found[-1][1]["unknown"]
+                listed += [dict(entry) for entry in doubt_at[enum_id]]
+                found[-1][1]["unread_members"] = list(doubtful[enum_id])
+                if not members[enum_id]:         # with no state at all the analysis has nothing to walk: list the writes here
+                    for name, func in methods.items():
+                        for target, _, stmt in _stores(func):
+                            entry = {"kind": "write", "method": name, "text": ast.unparse(stmt)[:100], "file": f["rel"], "line": stmt.lineno}
+                            if _self_attr(target) == field and entry not in listed:
+                                listed.append(entry)
         for field, writes in by_value.items():
             if field in by_field:
                 continue            # an Enum field: any other value written to it is listed there under "unknown"

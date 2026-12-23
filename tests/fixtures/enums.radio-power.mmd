@@ -1,0 +1,11 @@
+---
+title: Radio.power
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> OFF
+    OFF --> ON : switch_on
+    ON --> SLEEP : sleep
+    OFF --> OFF : switch_off
+    ON --> OFF : switch_off
+    SLEEP --> OFF : switch_off

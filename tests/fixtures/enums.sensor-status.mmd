@@ -1,0 +1,9 @@
+---
+title: Sensor.status
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> COLD
+    COLD --> WARM : heat
+    COLD --> COLD : cool
+    WARM --> COLD : cool

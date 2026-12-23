@@ -1,0 +1,9 @@
+---
+title: Paper.phase
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> DRAFT
+    DRAFT --> REVIEW : submit
+    REVIEW --> FINAL : accept
+    REVIEW --> DRAFT : revise

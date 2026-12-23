@@ -1,0 +1,9 @@
+---
+title: Pool.status
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> IDLE
+    IDLE --> STARTED : start
+    STARTED --> STARTED : start
+    STARTED --> STOPPED : stop

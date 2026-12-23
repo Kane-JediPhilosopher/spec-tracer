@@ -1,0 +1,9 @@
+---
+title: Scheduler._status
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> QUEUED
+    QUEUED --> RUNNING : run
+    RUNNING --> DONE : finish
+    DONE --> QUEUED : requeue

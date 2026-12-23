@@ -1,0 +1,12 @@
+---
+title: Printer.status
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> READY
+    READY --> PRINTING : print_
+    PRINTING --> READY : done
+    READY --> JAMMED : jam
+    PRINTING --> JAMMED : jam
+    JAMMED --> JAMMED : jam
+    JAMMED --> READY : clear

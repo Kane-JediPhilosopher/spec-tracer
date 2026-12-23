@@ -1,0 +1,8 @@
+---
+title: Door.gate
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> SHUT
+    SHUT --> AJAR : open
+    AJAR --> SHUT : close

@@ -1,0 +1,11 @@
+---
+title: Lamp.mode
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> OFF
+    OFF --> DIM : up
+    DIM --> BRIGHT : up
+    OFF --> OFF : off
+    DIM --> OFF : off
+    BRIGHT --> OFF : off

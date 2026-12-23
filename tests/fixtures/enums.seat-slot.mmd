@@ -1,0 +1,11 @@
+---
+title: Seat.slot
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> FREE
+    FREE --> HELD : hold
+    HELD --> TAKEN : take
+    FREE --> FREE : release
+    HELD --> FREE : release
+    TAKEN --> FREE : release

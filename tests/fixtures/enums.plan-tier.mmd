@@ -1,0 +1,10 @@
+---
+title: Plan.tier
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/enums/.
+    [*] --> BASIC
+    BASIC --> PLUS : upgrade
+    PLUS --> EXTRAS : upgrade
+    PLUS --> BASIC : cancel
+    EXTRAS --> BASIC : cancel
