@@ -1,7 +1,7 @@
 """Class links (inherits, uses) read by mypy, as an alternative to spectracer.extract.
 
-Chosen by check(..., facts="mypy") or SPECTRACER_FACTS=mypy; the default stays the
-extractor. The result has the shape extract() gives (classes, inherits, uses, unknown)
+The default source of class links since Run 15 (check(..., facts="ast") or
+SPECTRACER_FACTS=ast goes back to the extractor). The result has the shape extract() gives (classes, inherits, uses, unknown)
 and the same meaning:
   inherits  class -> each base mypy gave the class
   uses      class -> class it names in an annotation ("annotation") or by value in its

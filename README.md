@@ -17,6 +17,7 @@ Rule for all three: everything drawn must exist in the code; between drawn eleme
 ## Running it
 
     uv venv .venv && uv pip install --python .venv/bin/python lark==1.3.1
+    uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"    # for class diagrams; see "Class links" below
     (cd lean && lake build)                      # needs Lean 4 (elan); version pinned in lean/lean-toolchain
     python3 scripts/fetch_external.py            # optional: third-party packages for the real-repo tests
     PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd> <package-dir> -o report.md
@@ -24,15 +25,28 @@ Rule for all three: everything drawn must exist in the code; between drawn eleme
 
 Spec Tracer's own diagrams, checked by itself, are in `docs/diagrams/`.
 
-### Class links from mypy (optional, off by default)
+### Class links: read by mypy (the default), or by Spec Tracer's own extractor
 
-For class diagrams, the links between classes can be read by mypy instead of by Spec Tracer's own extractor. Module imports, call sites and state machines are always read by Spec Tracer's own code, and the verdict still comes from the Lean checker.
+For class diagrams, the links between classes are read by mypy. This has been the default since 2026-12-23 (Run 15); before that the default was Spec Tracer's own extractor, which is still there behind a switch. Module imports, call sites and state machines are always read by Spec Tracer's own code, so module and state diagrams do not need mypy. The verdict always comes from the Lean checker.
 
-    uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"    # exactly this version, pure-Python build
-    SPECTRACER_FACTS=mypy PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd> <package-dir>
-    SPECTRACER_CROSS_CHECK=1 ...        # also list the links only one of the two sources has
+To install mypy (exactly this version, and its pure-Python build):
 
-In Python: `check(text, package_dir, facts="mypy", cross_check=True)`. A result made with mypy says so under `facts_source`; a result without that key was made with the extractor. If mypy is asked for and is missing, is another version, or is the compiled build, the check stops with an error; it never falls back. The analysed code is not imported or run, no cache is written, and no mypy configuration is read (not from the analysed project, not from the current directory, not from `MYPYPATH`). mypy analyses for the Python version and platform it runs on, and the result records both. Each check takes a few seconds longer.
+    uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"
+
+To switch back to the extractor, which needs no mypy:
+
+    SPECTRACER_FACTS=ast PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd> <package-dir>
+
+In Python: `check(text, package_dir, facts="ast")`. Other switches:
+
+    SPECTRACER_CROSS_CHECK=1 ...        # also list the links only one of the two sources has (needs mypy)
+    SPECTRACER_RECORD=legacy ...        # write results as before Run 15 (see below)
+
+In Python: `check(text, package_dir, cross_check=True, record="legacy")`.
+
+If mypy is needed and is missing, is another version, or is the compiled build, a class-diagram check stops with an error that gives both ways out (the install command above, and the switch); it never falls back to the extractor by itself. Without mypy the tests that need it are skipped and say so, and the same tests run with the extractor.
+
+Every class-diagram result names its source under `facts_source` (`{"tool": "mypy", ...}` or `{"tool": "spectracer.extract"}`), and the report has a line for it. Before Run 15 a result made with the extractor had no such key. With `SPECTRACER_FACTS=ast` a result is the same as before Run 15 in every other key; with `SPECTRACER_RECORD=legacy` as well, the key is left out for the extractor and the result and its report are byte for byte what they were. The analysed code is not imported or run, no cache is written, and no mypy configuration is read (not from the analysed project, not from the current directory, not from `MYPYPATH`). mypy analyses for the Python version and platform it runs on, and the result records both. Each check takes a few seconds longer.
 
 ## Related work
 

@@ -1,4 +1,5 @@
-"""Run 13: mypy as a source of class links, behind a switch.
+"""Run 13: mypy as a source of class links, behind a switch. Since Run 15 mypy is the default
+and the switch goes back to the extractor; the tests of that change are in test_default_source.py.
 
 The first class needs no mypy and runs everywhere. The others are skipped when the pinned
 pure-Python mypy is not installed (see README: "Class links from mypy").
@@ -70,12 +71,13 @@ class Switch(unittest.TestCase):
                 self.assertEqual(check_main([str(diagram), str(SHOP)]), 2)
         self.assertIn("mypy is not installed", err.getvalue())
 
-    def test_default_does_not_need_mypy_and_records_nothing_new(self):
-        with mock.patch.dict(sys.modules, NO_MYPY), mock.patch.dict(os.environ):
-            os.environ.pop("SPECTRACER_FACTS", None)
+    def test_the_extractor_does_not_need_mypy_and_written_the_old_way_records_nothing_new(self):
+        # Until Run 15 this was the default (the test was test_default_does_not_need_mypy_and_records_nothing_new).
+        # The old default is now asked for: SPECTRACER_FACTS=ast, and SPECTRACER_RECORD=legacy for the old way of writing.
+        with mock.patch.dict(sys.modules, NO_MYPY), mock.patch.dict(os.environ, {"SPECTRACER_FACTS": "ast", "SPECTRACER_RECORD": "legacy"}):
             os.environ.pop("SPECTRACER_CROSS_CHECK", None)
             default = check(CORRECT, SHOP)
-            named = check(CORRECT, SHOP, facts="ast")
+            named = check(CORRECT, SHOP, facts="ast", record="legacy")
         self.assertEqual(json.dumps(default), json.dumps(named))
         self.assertNotIn("facts_source", default)       # absent means the extractor
         self.assertNotIn("cross_check", default)
@@ -144,8 +146,11 @@ class SameFacts(unittest.TestCase):
             self.assertEqual(check(CORRECT, SHOP)["facts_source"], r["facts_source"])
 
     def test_with_the_switch_off_the_result_is_the_same_as_without_it(self):
+        # Since Run 15 "off" (nothing set) means mypy; before, it meant the extractor.
         with mock.patch.dict(os.environ):
             os.environ.pop("SPECTRACER_FACTS", None)
+            self.assertEqual(json.dumps(check(CORRECT, SHOP)), json.dumps(check(CORRECT, SHOP, facts="mypy")))
+        with mock.patch.dict(os.environ, {"SPECTRACER_FACTS": "ast"}):
             self.assertEqual(json.dumps(check(CORRECT, SHOP)), json.dumps(check(CORRECT, SHOP, facts="ast")))
 
     def test_facts_are_read_again_when_a_file_changes(self):
@@ -268,8 +273,9 @@ class Unknowns(unittest.TestCase):
 @unittest.skipUnless(available(), f"the pinned pure-Python mypy {PINNED} is not installed")
 class CrossCheck(unittest.TestCase):
     def test_lists_links_only_one_source_has(self):
-        r = check(uses("Plain", "Engine"), PACKAGE, cross_check=True)           # verdict from the extractor
-        self.assertNotIn("facts_source", r)
+        r = check(uses("Plain", "Engine"), PACKAGE, facts="ast", cross_check=True)      # verdict from the extractor
+        self.assertEqual(r["facts_source"], {"tool": "spectracer.extract"})         # until Run 15: no such key
+        self.assertNotIn("facts_source", check(uses("Plain", "Engine"), PACKAGE, facts="ast", cross_check=True, record="legacy"))
         cross = r["cross_check"]
         self.assertEqual(cross["only_mypy"]["uses"], [{"edge": [C + "ThroughAlias", WHEEL], "at": "mypy_unknowns/cases.py:63"}])
         self.assertEqual(cross["only_mypy"]["classes"], [C + "OtherPlatform"])
@@ -281,7 +287,7 @@ class CrossCheck(unittest.TestCase):
 
     def test_same_list_whichever_source_gives_the_verdict(self):
         with mock.patch.dict(os.environ, {"SPECTRACER_CROSS_CHECK": "1"}):
-            a, b = check(uses("Plain", "Engine"), PACKAGE), check(uses("Plain", "Engine"), PACKAGE, facts="mypy")
+            a, b = check(uses("Plain", "Engine"), PACKAGE, facts="ast"), check(uses("Plain", "Engine"), PACKAGE, facts="mypy")
         self.assertEqual(a["cross_check"], b["cross_check"])
         self.assertIn("facts_source", b)
 

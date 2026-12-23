@@ -6,8 +6,9 @@ requires-python = ">=3.10"
 dependencies = ["lark>=1.1,<2"]   # results in docs/Run Log.md were measured with lark 1.3.1
 
 [project.optional-dependencies]
-# Only for facts="mypy" (class links read by mypy). Exactly this version, and its pure-Python build:
-# install with  uv pip install --no-binary mypy "mypy==2.5.0"  (see README). Without it the default still works.
+# For class diagrams, whose links are read by mypy by default since Run 15. Exactly this version, and its
+# pure-Python build: install with  uv pip install --no-binary mypy "mypy==2.5.0"  (see README). Without it,
+# module and state diagrams still work, and so do class diagrams with SPECTRACER_FACTS=ast (the extractor).
 mypy = ["mypy==2.5.0"]
 
 [build-system]

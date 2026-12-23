@@ -5,6 +5,8 @@ from pathlib import Path
 from spectracer.check import check
 from spectracer.metrics import package_metrics
 
+from default_source import setUpModule, tearDownModule      # without mypy: tests that need the default source are skipped
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "spectracer"
 DIAGRAMS = ROOT / "docs" / "diagrams"

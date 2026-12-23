@@ -23,9 +23,11 @@ Python's part is to tell Lean which elements are uncertain:
   import from a module       the module calls importlib.import_module or __import__
   transition of a field      the state machine for the field has any "unknown" entry
 
-Class links (inherits, uses) come from spectracer.extract by default. With facts="mypy" (or
-SPECTRACER_FACTS=mypy) they come from mypy instead (see mypy_facts.py); the result then says so
-under "facts_source". Module imports, call sites and state machines always come from our own code.
+Class links (inherits, uses) come from mypy by default (see mypy_facts.py); mypy must be installed,
+and there is no fall-back when it is not. With facts="ast" (or SPECTRACER_FACTS=ast) they come from
+spectracer.extract, as they did by default before 2026-12-23 (Run 15). A class-diagram result names
+its source under "facts_source". Module imports, call sites and state machines always come from our
+own code, so module and state diagrams never need mypy.
 """
 from __future__ import annotations
 
@@ -109,16 +111,22 @@ def _coverage(drawn: list[str], in_code: list[str]) -> dict:
 
 
 def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
-          facts: str | None = None, cross_check: bool | None = None) -> dict:
+          facts: str | None = None, cross_check: bool | None = None, record: str | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
     rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
 
-    facts (class diagrams only): "ast" (the default) reads class links with our extractor;
-    "mypy" reads them with mypy, which must be installed (MypyUnavailable otherwise; there is
-    no fall-back). The environment variable SPECTRACER_FACTS sets the default.
+    facts (class diagrams only): "mypy" (the default since Run 15) reads class links with mypy,
+    which must be installed (MypyUnavailable otherwise; there is no fall-back); "ast" reads
+    them with our extractor, the default before. The environment variable SPECTRACER_FACTS
+    sets the default.
     cross_check (class diagrams only): also list, under "cross_check", the links that only one
-    of the two sources has. Needs mypy. SPECTRACER_CROSS_CHECK=1 sets the default."""
+    of the two sources has. Needs mypy. SPECTRACER_CROSS_CHECK=1 sets the default.
+    record (class diagrams only): "all" (the default) names the source of class links in every
+    result, under "facts_source"; "legacy" writes results as they were written before Run 15,
+    where a result made with the extractor has no such key (absent meant the extractor). With
+    facts="ast" and record="legacy" a result is byte for byte what it was before Run 15.
+    The environment variable SPECTRACER_RECORD sets the default."""
     diagram = parse(diagram_text)
     if isinstance(diagram, ModuleDiagram):
         return _check_modules(diagram, package_dir)
@@ -127,16 +135,29 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     uses = uses or os.environ.get("SPECTRACER_USES", "all")
     if uses not in ("all", "annotations"):
         raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
-    facts = facts or os.environ.get("SPECTRACER_FACTS", "ast")
+    chosen = facts or os.environ.get("SPECTRACER_FACTS")
+    facts = chosen or "mypy"
     if facts not in ("ast", "mypy"):
         raise ValueError(f"facts must be 'ast' or 'mypy', not {facts!r}")
     if cross_check is None:
         cross_check = os.environ.get("SPECTRACER_CROSS_CHECK", "") == "1"
-    return _check_classes(diagram, package_dir, uses, facts, cross_check)
+    record = record or os.environ.get("SPECTRACER_RECORD", "all")
+    if record not in ("all", "legacy"):
+        raise ValueError(f"record must be 'all' or 'legacy', not {record!r}")
+    try:
+        return _check_classes(diagram, package_dir, uses, facts, cross_check, record)
+    except MypyUnavailable as error:        # never a silent fall-back: say why mypy was needed, and both ways out
+        if facts == "mypy":
+            why = "" if chosen else "mypy is the default source of class links for a class diagram. "
+            out = ('Or read class links with Spec Tracer\'s own extractor instead: set SPECTRACER_FACTS=ast, '
+                   'or pass facts="ast" to check().')
+        else:
+            why, out = "The cross-check compares the extractor with mypy. ", "Or leave the cross-check out."
+        raise MypyUnavailable(f"{why}{error} {out}") from error
 
 
 def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all",
-                   source: str = "ast", cross_check: bool = False) -> dict:
+                   source: str = "ast", cross_check: bool = False, record: str = "all") -> dict:
     own = extract(package_dir)
     from_mypy = mypy_facts(package_dir) if source == "mypy" or cross_check else None
     facts = own if source == "ast" else from_mypy
@@ -201,8 +222,10 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         "unchecked_labels": diagram.unchecked_labels,
         "coverage": _coverage(payload["diagram"]["classes"], payload["code"]["classes"]),
     }
-    if source != "ast":         # absent means our extractor, so that results with the switch off are unchanged
+    if source != "ast":
         result["facts_source"] = {**facts["source"], **facts["notes"]}
+    elif record != "legacy":    # under "legacy", absent means our extractor, as before Run 15
+        result["facts_source"] = {"tool": "spectracer.extract"}
     if compared is not None:
         result["cross_check"] = compared
     return result

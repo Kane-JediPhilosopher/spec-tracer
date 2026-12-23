@@ -33,18 +33,20 @@ class ReExport(unittest.TestCase):
 
     def test_diagram(self):
         text = "classDiagram\n    Engine <|-- Turbo\n    Garage ..> Engine\n    Shed ..> Engine\n    class Odd\n"
-        r = check(text, PACKAGE)
+        # Pinned to the extractor with facts="ast" (Run 15): this class tests the extractor's own following of
+        # re-exports and its list of unknowns. The default source on the same fixture: test_default_source.py.
+        r = check(text, PACKAGE, facts="ast")
         self.assertTrue(r["conforms"], r)
         self.assertEqual([u["text"] for u in r["unknown"]], ["Base"])
         # Since Run 8: Odd's base is the variable Base, which the extractor cannot resolve, so an
         # inheritance arrow from Odd is not an error; it is listed as not confirmed.
-        unsure = check(text + "    Engine <|-- Odd\n", PACKAGE)
+        unsure = check(text + "    Engine <|-- Odd\n", PACKAGE, facts="ast")
         self.assertTrue(unsure["conforms"])
         self.assertEqual(unsure["hallucinations"]["inherits"], [])
         self.assertEqual(unsure["cannot_confirm"]["inherits"], [[U + "Odd", E]])
         self.assertEqual(unsure["outcomes"], {"confirmed": 3, "not_found": 0, "cannot_confirm": 1})
         # an inheritance arrow from a class whose bases were all resolved is still an error
-        wrong = check(text + "    Engine <|-- Shed\n", PACKAGE)
+        wrong = check(text + "    Engine <|-- Shed\n", PACKAGE, facts="ast")
         self.assertEqual(wrong["hallucinations"]["inherits"], [[U + "Shed", E]])
 
 

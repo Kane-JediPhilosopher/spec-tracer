@@ -111,8 +111,11 @@ class LocalCalls(unittest.TestCase):
 
 
 class Verdicts(unittest.TestCase):
+    """Pinned to the extractor with facts="ast" (Run 15): these verdicts test the extractor's own scope analysis.
+    What the default source (mypy) gives on the same fixture is in test_mypy_facts.py and test_default_source.py."""
+
     def test_true_links_are_confirmed(self):
-        r = check("classDiagram\n    OnlyRead ..> Wheel\n    DeclaredGlobal ..> Wheel\n    LazyImport ..> Engine\n", PACKAGE)
+        r = check("classDiagram\n    OnlyRead ..> Wheel\n    DeclaredGlobal ..> Wheel\n    LazyImport ..> Engine\n", PACKAGE, facts="ast")
         self.assertTrue(r["conforms"], r)
         self.assertEqual(r["outcomes"], {"confirmed": 3, "not_found": 0, "cannot_confirm": 0})
 
@@ -121,17 +124,17 @@ class Verdicts(unittest.TestCase):
                      "NestedFunctionBinds", "NestedFunctionName", "EnclosingFunctionBinds", "imports.FunctionImport", "BoundAfterUse",
                      "LocalInAnnotation"):
             with self.subTest(case=name):
-                r = check(f'classDiagram\n    class X["{name}"]\n    X ..> Wheel\n', PACKAGE)
+                r = check(f'classDiagram\n    class X["{name}"]\n    X ..> Wheel\n', PACKAGE, facts="ast")
                 self.assertEqual(r["outcomes"]["confirmed"], 0)
                 self.assertEqual(r["outcomes"]["not_found"] + r["outcomes"]["cannot_confirm"], 1)
 
     def test_fully_read_class_with_a_shadowed_name_gives_not_found(self):
-        r = check("classDiagram\n    BoundAfterUse ..> Wheel\n", PACKAGE)      # no call in it, so nothing is unresolved
+        r = check("classDiagram\n    BoundAfterUse ..> Wheel\n", PACKAGE, facts="ast")      # no call in it, so nothing is unresolved
         self.assertFalse(r["conforms"])
         self.assertEqual(r["hallucinations"]["uses"], [[C + "BoundAfterUse", WHEEL]])
 
     def test_drawing_the_classes_without_the_false_links_conforms(self):
-        r = check("classDiagram\n    class LocalAssignment\n    class Parameter\n    class Wheel\n", PACKAGE)
+        r = check("classDiagram\n    class LocalAssignment\n    class Parameter\n    class Wheel\n", PACKAGE, facts="ast")
         self.assertTrue(r["conforms"], r)
         self.assertEqual(r["omissions"], {"inherits": [], "uses": []})
 

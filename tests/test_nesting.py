@@ -7,12 +7,17 @@ from spectracer.check import AmbiguousName, check
 from spectracer.extract import extract
 from spectracer.modules import extract_modules
 
+from default_source import setUpModule, tearDownModule      # without mypy: tests that need the default source are skipped
+
 HERE = Path(__file__).parent
 NESTING = HERE / "fixtures" / "nesting"
 B, C, N = "nesting.things.Base", "nesting.things.Chain", "nesting.things.Chain.Node"
 
 
 class Nesting(unittest.TestCase):
+    """The checks here are pinned to the extractor with facts="ast" (Run 15): the class tests the extractor's own
+    reading of nested classes and of a subclass naming its parent. The default source: test_default_source.py."""
+
     @classmethod
     def setUpClass(cls):
         cls.facts = extract(NESTING)
@@ -28,25 +33,25 @@ class Nesting(unittest.TestCase):
         self.assertEqual(got, {(C, N, False), (C, B, True)})
 
     def test_diagram_without_the_redundant_link_conforms(self):
-        r = check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n", NESTING)
+        r = check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n", NESTING, facts="ast")
         self.assertTrue(r["conforms"], r)
         self.assertEqual(r["coverage"]["total"], 3)
 
     def test_diagram_with_the_redundant_link_also_conforms(self):
-        self.assertTrue(check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n    Chain ..> Base\n", NESTING)["conforms"])
+        self.assertTrue(check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n    Chain ..> Base\n", NESTING, facts="ast")["conforms"])
 
     def test_real_omission_is_still_reported(self):
-        r = check("classDiagram\n    Base <|-- Chain\n    class Node\n", NESTING)
+        r = check("classDiagram\n    Base <|-- Chain\n    class Node\n", NESTING, facts="ast")
         self.assertEqual([o["edge"] for o in r["omissions"]["uses"]], [[C, N]])
 
     def test_old_rule_can_be_switched_back_on(self):
         # annotations only: the fixture has no annotated links, so drawing one is an error and leaving it out is fine
-        self.assertTrue(check("classDiagram\n    Base <|-- Chain\n    class Node\n", NESTING, uses="annotations")["conforms"])
-        r = check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n", NESTING, uses="annotations")
+        self.assertTrue(check("classDiagram\n    Base <|-- Chain\n    class Node\n", NESTING, uses="annotations", facts="ast")["conforms"])
+        r = check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n", NESTING, uses="annotations", facts="ast")
         self.assertEqual((r["uses_rule"], r["hallucinations"]["uses"]), ("annotations", [[C, N]]))
 
     def test_link_drawn_backwards_is_still_caught(self):
-        r = check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n    Base ..> Chain\n", NESTING)
+        r = check("classDiagram\n    Base <|-- Chain\n    Chain ..> Node\n    Base ..> Chain\n", NESTING, facts="ast")
         self.assertEqual(r["hallucinations"]["uses"], [[B, C]])
 
 

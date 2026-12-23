@@ -8,6 +8,8 @@ from pathlib import Path
 
 from spectracer.check import check
 
+from default_source import setUpModule, tearDownModule      # without mypy: tests that need the default source are skipped
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / ".external" / "itsdangerous" / "src" / "itsdangerous"
 FIXTURES = ROOT / "tests" / "fixtures" / "real"
@@ -24,7 +26,14 @@ class Itsdangerous(unittest.TestCase):
         r = check(self.good, PACKAGE)
         self.assertTrue(r["conforms"], r)
         self.assertEqual(r["coverage"], {"drawn": 18, "total": 18, "not_drawn": []})
-        self.assertEqual(r["unknown"], [])
+        # Since Run 15 the list depends on the source of class links. The extractor lists unresolved names only;
+        # mypy also lists calls on values it cannot type: here the two calls of self.digest_method in Signer.
+        if r["facts_source"]["tool"] == "spectracer.extract":
+            self.assertEqual(r["unknown"], [])
+        else:
+            self.assertEqual([(u["from"], u["why"], u["text"], u["line"]) for u in r["unknown"]],
+                             [("itsdangerous.signer.Signer", "call on unknown type", "self.digest_method", 201),
+                              ("itsdangerous.signer.Signer", "call on unknown type", "self.digest_method", 204)])
 
     def test_first_draft_has_exactly_the_ten_omissions(self):
         r = check((FIXTURES / "itsdangerous.first-draft.mmd").read_text(encoding="utf-8"), PACKAGE)
@@ -114,7 +123,15 @@ class Tinydb(unittest.TestCase):
         self.assertEqual(r["outcomes"], {"confirmed": 14, "not_found": 0, "cannot_confirm": 1})
         self.assertTrue(r["conforms"])
         self.assertEqual(r["omissions"], {"inherits": [], "uses": []})
-        self.assertEqual([(u["from"], u["text"]) for u in r["unknown"]], [("tinydb.database.TinyDB", "TableBase")])
+        # Since Run 15 the list depends on the source of class links: mypy also lists what it cannot type
+        # (18 calls on unknown types and 1 annotation, on 5 classes). The unresolved base is listed by both.
+        self.assertEqual([(u["from"], u["text"]) for u in r["unknown"] if u["kind"] == "inherits"], [("tinydb.database.TinyDB", "TableBase")])
+        if r["facts_source"]["tool"] == "spectracer.extract":
+            self.assertEqual([(u["from"], u["text"]) for u in r["unknown"]], [("tinydb.database.TinyDB", "TableBase")])
+        else:
+            others = [u for u in r["unknown"] if u["kind"] != "inherits"]
+            self.assertEqual(sorted({u["why"] for u in others}), ["call on unknown type", "unresolved annotation"])
+            self.assertEqual((len(others), len({u["from"] for u in others})), (19, 5))
 
     def test_module_diagram(self):
         r = check((FIXTURES / "tinydb.modules.first-draft.mmd").read_text(encoding="utf-8"), TINYDB)

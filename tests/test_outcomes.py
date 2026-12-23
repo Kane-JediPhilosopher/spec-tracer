@@ -14,6 +14,8 @@ from spectracer.check import _checker_path, check
 from spectracer.modules import extract_modules
 from spectracer.report import render
 
+from default_source import setUpModule, tearDownModule      # without mypy: tests that need the default source are skipped
+
 PACKAGE = Path(__file__).parent / "fixtures" / "outcomes"
 P, H = "outcomes.parts.", "outcomes.hidden."
 ENGINE, WHEEL, CAR, TRAILER = P + "Engine", P + "Wheel", P + "Car", P + "Trailer"
@@ -281,7 +283,11 @@ class ReportShowsThreeOutcomes(unittest.TestCase):
 
     def test_unconfirmed_arrow_has_its_own_section_and_is_labelled_unverified(self):
         section = self.sections["Could not be confirmed (unverified)"]
-        line = f"- link: {GARAGE} uses {CAR} — unverified; it could be hiding at: unresolved call 'vehicle.go' (outcomes/hidden.py:9)"
+        # Since Run 15 the wording depends on the source of class links. mypy lists the same call itself, first,
+        # as a "call on unknown type"; our own reading of call sites then adds the "unresolved call".
+        why = {"spectracer.extract": "unresolved call 'vehicle.go' (outcomes/hidden.py:9)",
+               "mypy": "call on unknown type 'vehicle.go' (outcomes/hidden.py:9), and 1 more"}[check(self.diagram, PACKAGE)["facts_source"]["tool"]]
+        line = f"- link: {GARAGE} uses {CAR} — unverified; it could be hiding at: {why}"
         self.assertIn(line, section)
         self.assertIn("they are not checked", section)
 

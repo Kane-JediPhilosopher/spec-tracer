@@ -12,6 +12,8 @@ from spectracer.check import AmbiguousName, SubjectNotFound, check
 from spectracer.mermaid import ClassDiagram, DiagramError, StateDiagram
 from spectracer.plantuml import ignored, ignored_counts, parse, to_mermaid
 
+from default_source import setUpModule, tearDownModule      # without mypy: tests that need the default source are skipped
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 PUML = FIXTURES / "plantuml"
@@ -464,12 +466,14 @@ class PyparsingPublishedDiagram(unittest.TestCase):
 
     def test_check_outcome(self):
         package = PYPARSING / "pyparsing"
-        r = check(to_mermaid(self.text), package)
+        # Pinned to the extractor (Run 15): these are Run 14's recorded numbers, measured with it.
+        # What the default source (mypy) gives for the same file is in test_default_source.py.
+        r = check(to_mermaid(self.text), package, facts="ast")
         self.assertEqual(r["outcomes"], {"confirmed": 52, "not_found": 8, "cannot_confirm": 3})
         self.assertEqual(r["hallucinations"]["classes"], ["globals", "_PositionToken"])
         self.assertEqual({k: len(v) for k, v in r["omissions"].items()}, {"inherits": 0, "uses": 71})
         self.assertEqual((r["coverage"]["drawn"], r["coverage"]["total"]), (64, 104))
-        hand = check((FIXTURES / "real" / "pyparsing.classes.published.mmd").read_text(encoding="utf-8"), package)
+        hand = check((FIXTURES / "real" / "pyparsing.classes.published.mmd").read_text(encoding="utf-8"), package, facts="ast")
         self.assertEqual(hand["outcomes"], r["outcomes"])
         self.assertEqual((hand["hallucinations"]["inherits"], hand["cannot_confirm"]), (r["hallucinations"]["inherits"], r["cannot_confirm"]))
         edges = lambda result: {tuple(o["edge"]) for kind in result["omissions"] for o in result["omissions"][kind]}

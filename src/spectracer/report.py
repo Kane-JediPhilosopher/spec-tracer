@@ -50,7 +50,10 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
         label,
         "",
     ]
-    if "facts_source" in result:
+    if result.get("facts_source", {}).get("tool") == "spectracer.extract":
+        lines += ["**Class links read by:** Spec Tracer's own extractor (the `ast` source). Call sites are read by "
+                  "Spec Tracer's own code too.", ""]
+    elif "facts_source" in result:
         src = result["facts_source"]
         lines += [f"**Class links read by:** {src['tool']} {src['version']} ({src['build']} build; analysed as Python "
                   f"{src['python_version']} on {src['platform']}). Call sites are read by Spec Tracer's own code.", ""]

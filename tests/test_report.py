@@ -4,6 +4,8 @@ from pathlib import Path
 from spectracer.check import check
 from spectracer.report import render
 
+from default_source import setUpModule, tearDownModule      # without mypy: tests that need the default source are skipped
+
 HERE = Path(__file__).parent
 SHOP = HERE / "fixtures" / "shop"
 CORRECT = (HERE / "fixtures" / "shop.correct.mmd").read_text(encoding="utf-8")
