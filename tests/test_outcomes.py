@@ -98,14 +98,17 @@ class ClassArrows(unittest.TestCase):
         self.assertEqual(r["omissions"]["uses"], [{"edge": [CAR, ENGINE], "at": "outcomes/parts.py:14"}])
 
     def test_omission_from_an_uncertain_class_is_still_an_error(self):
-        r = check("classDiagram\n    class Engine\n    Depot ..> Wheel\n", PACKAGE)
+        # Pinned to the coarse rule (Run 17). Under the finer rule Depot's only doubt, the call crew.assemble(), cannot
+        # hide a link to Wheel, which defines no "assemble", so that arrow is not found: see test_hiding.py.
+        r = check("classDiagram\n    class Engine\n    Depot ..> Wheel\n", PACKAGE, cannot_confirm="coarse")
         self.assertFalse(r["conforms"])
         self.assertEqual([o["edge"] for o in r["omissions"]["uses"]], [[DEPOT, ENGINE]])
         self.assertEqual(r["cannot_confirm"]["uses"], [[DEPOT, WHEEL]])
         self.assertEqual(r["hallucinations"]["uses"], [])
 
     def test_found_link_from_an_uncertain_class_is_confirmed(self):
-        r = check("classDiagram\n    Depot ..> Engine\n    Depot ..> Wheel\n", PACKAGE)
+        # Pinned to the coarse rule (Run 17), for the same reason as the test above.
+        r = check("classDiagram\n    Depot ..> Engine\n    Depot ..> Wheel\n", PACKAGE, cannot_confirm="coarse")
         self.assertTrue(r["conforms"], r)
         self.assertEqual(r["outcomes"], {"confirmed": 1, "not_found": 0, "cannot_confirm": 1})
         self.assertEqual(r["cannot_confirm"]["uses"], [[DEPOT, WHEEL]])
@@ -247,8 +250,10 @@ class DecidedInLean(unittest.TestCase):
             sent.update(payload)
             return real(payload)
 
+        # Pinned to the coarse rule (Run 17): under the finer rule Python sends fewer uncertain classes and, beside
+        # them, single links; what it sends then is tested in test_hiding.py.
         with mock.patch.object(check_module, "_lean", spy):
-            r = check(CLASSES + "    Garage ..> Car\n    Car ..> Wheel\n    Car <|-- Kit\n", PACKAGE)
+            r = check(CLASSES + "    Garage ..> Car\n    Car ..> Wheel\n    Car <|-- Kit\n", PACKAGE, cannot_confirm="coarse")
         self.assertEqual(sent["uncertain"], {"inherits": [KIT], "uses": [CATALOGUE, DEPOT, GARAGE]})
         self.assertEqual(sent["diagram"]["uses"], [[CAR, ENGINE], [GARAGE, CAR], [CAR, WHEEL]])    # sent unsplit
         answer = real(sent)

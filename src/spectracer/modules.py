@@ -7,7 +7,8 @@ Facts produced:
   external_imports  module -> top-level name of something outside the package
   functions         module-level functions and methods
   calls             function -> function or class, where the target could be resolved
-  unresolved_calls  call sites whose target could not be resolved (kept, never dropped)
+  unresolved_calls  call sites whose target could not be resolved (kept, never dropped); each says under
+                    "hide" what it could be hiding ("object" or "member", see hiding.py; since Run 17)
   call_sites        how many call sites fell into each group
   dynamic_imports   calls to importlib.import_module or __import__, by module: what such a
                     call imports is not known here, so the module's imports may be incomplete
@@ -258,6 +259,30 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
                 return "builtin", dotted
             return "unresolved", text
 
+        def could_hide(func: ast.expr, cid: str | None, local: dict[str, str]) -> dict:
+            """For a call that classify left unresolved: what it could be hiding (Run 17; see hiding.py).
+            "object": a call of an unknown object, which could be any class being constructed: f(), f()(),
+            table[key](), and a call of an attribute that the known class of its owner does not define as a
+            method, such as self.factory(). "member": a call x.m() on a value x of unknown type."""
+            if not isinstance(func, ast.Attribute):
+                return {"hide": "object"}
+            member = {"hide": "member", "member": func.attr}
+            dotted = _dotted(func)
+            if dotted is None:                  # super().m(), f().m(), table[key].m(): the value is not a plain name
+                return member
+            parts = dotted.split(".")
+            head = parts[0]
+            if head == "self" and cid:
+                known_owner = len(parts) == 2 or (len(parts) == 3 and attr_type(cid, parts[1]) is not None)
+                return {"hide": "object"} if known_owner else member
+            if head in local:                   # a parameter annotated with a class of the package
+                return {"hide": "object"} if len(parts) == 2 else member
+            bound = binding(func, head)
+            if bound != "local" and head in scoped[bound == "import"]:
+                owner = _follow(".".join([scoped[bound == "import"][head]] + parts[1:-1]), modules, all_names)
+                return {"hide": "object"} if owner in modules else member     # module.name(): a name of that module we could not resolve
+            return member
+
         def scan(func: ast.FunctionDef | ast.AsyncFunctionDef, fid: str, cid: str | None) -> None:
             local = param_types(func)
             for node in ast.walk(func):
@@ -268,7 +293,7 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
                 if kind == "internal":
                     calls.setdefault((fid, target), {"from": fid, "to": target, "file": rel, "line": node.lineno})
                 elif kind == "unresolved":
-                    unresolved.append({"from": fid, "text": target[:80], "file": rel, "line": node.lineno})
+                    unresolved.append({"from": fid, "text": target[:80], "file": rel, "line": node.lineno, **could_hide(node.func, cid, local)})
 
         for node in tree.body:
             if isinstance(node, _FUNC):

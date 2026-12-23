@@ -37,14 +37,27 @@ def tearDownModule():
         _patch = None
 
 
-def under_ast(cls, module: str):
-    """The same tests with SPECTRACER_FACTS=ast: the extractor, the default before Run 15."""
+def under(cls, module: str, env: dict, suffix: str):
+    """The same tests with the given switches set in the environment, as a class of the given module."""
     def setUpClass(sub):
-        patch = mock.patch.dict(os.environ, {"SPECTRACER_FACTS": "ast"})
+        patch = mock.patch.dict(os.environ, env)
         patch.start()
         sub.addClassCleanup(patch.stop)
         super(made, sub).setUpClass()
 
-    made = type(cls.__name__ + "WithTheExtractor", (cls,), {"setUpClass": classmethod(setUpClass), "__module__": module,
-                                                            "__doc__": f"{cls.__module__}.{cls.__name__} with SPECTRACER_FACTS=ast."})
+    said = ", ".join(f"{k}={v}" for k, v in env.items())
+    made = type(cls.__name__ + suffix, (cls,), {"setUpClass": classmethod(setUpClass), "__module__": module,
+                                                "__doc__": f"{cls.__module__}.{cls.__name__} with {said}."})
     return made
+
+
+def under_ast(cls, module: str):
+    """The same tests with SPECTRACER_FACTS=ast: the extractor, the default before Run 15."""
+    return under(cls, module, {"SPECTRACER_FACTS": "ast"}, "WithTheExtractor")
+
+
+def under_coarse(cls, module: str, extractor: bool = False):
+    """The same tests with SPECTRACER_CANNOT_CONFIRM=coarse: the rule before Run 17. extractor: with SPECTRACER_FACTS=ast too."""
+    if extractor:
+        return under(cls, module, {"SPECTRACER_CANNOT_CONFIRM": "coarse", "SPECTRACER_FACTS": "ast"}, "WithTheCoarseRuleAndTheExtractor")
+    return under(cls, module, {"SPECTRACER_CANNOT_CONFIRM": "coarse"}, "WithTheCoarseRule")

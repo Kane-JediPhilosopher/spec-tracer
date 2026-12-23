@@ -83,12 +83,24 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
               "No matching fact was found for these arrows, but the element each one starts from has something the "
               "extractor could not resolve, so the link could be hiding there. They are not counted as errors and "
               "they are not checked.", ""]
+    fine = {tuple(w["edge"]): w["because"] for w in result.get("cannot_confirm_why", {}).get("uses", [])}
+    if result.get("cannot_confirm_rule") == "fine":
+        lines += ["For a \"uses\" arrow the rule is finer: the arrow is listed here only when something unresolved in the class it "
+                  "starts from could hide that very link. A name that could not be resolved, or a call of an unknown object, could "
+                  "hide a link to any class. A call `x.m()` on a value of unknown type could hide a link to a class only if that "
+                  "class, an ancestor of it or a descendant of it defines a member named `m`. Which links a doubt could hide is "
+                  "worked out by Python code that is not proved; the Lean checker takes that list as given. The reason in square "
+                  "brackets after each arrow below comes from that code.", ""]
     unsure = []
     for kind, items in result["cannot_confirm"].items():
         for item in items:
             why = result["cannot_confirm_because"][kind].get(item[0], [])
+            note = ""
+            if kind == "uses" and tuple(item) in fine:        # the finer rule: the doubts that could hide this very link
+                why = [r["doubt"] for r in fine[tuple(item)]]
+                note = f" [could hide {fine[tuple(item)][0]['could_hide']}: {fine[tuple(item)][0]['why']}; worked out by unproved Python]" if why else ""
             more = f", and {len(why) - 1} more" if len(why) > 1 else ""
-            unsure.append(f"- link: {_edge(kind, item)} — unverified" + (f"; it could be hiding at: {why[0]}{more}" if why else ""))
+            unsure.append(f"- link: {_edge(kind, item)} — unverified" + (f"; it could be hiding at: {why[0]}{more}" if why else "") + note)
     lines += unsure or ["None."]
     lines.append("")
 

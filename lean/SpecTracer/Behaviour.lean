@@ -59,11 +59,15 @@ theorem same_runs (diagram code : Facts) (uncertain : Uncertain)
     code_runs_are_diagram_runs diagram code uncertain h all⟩
 
 /-- The same, stated with the stronger condition that nothing about the state field was
-uncertain (the extractor reported no "unknown" entry for it). -/
+uncertain (the extractor reported no "unknown" entry for it). Since Run 17 the input can
+also list single links that could be hiding; a state diagram never lists any, and the
+condition says so (`nonePairs`). -/
 theorem same_runs_of_nothing_uncertain (diagram code : Facts) (uncertain : Uncertain)
     (h : Conforms diagram code uncertain) (none : uncertain.uses = [])
+    (nonePairs : uncertain.usesPairs = [])
     (all : ∀ e, e ∈ code.uses → e.1 ∈ diagram.classes ∧ e.2 ∈ diagram.classes)
     (s t : String) : Reach diagram.uses s t ↔ Reach code.uses s t :=
-  same_runs diagram code uncertain h (cannotConfirmUses_eq_nil diagram code uncertain none) all s t
+  same_runs diagram code uncertain h
+    (cannotConfirmUses_eq_nil diagram code uncertain none nonePairs) all s t
 
 end SpecTracer

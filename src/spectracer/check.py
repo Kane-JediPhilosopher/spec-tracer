@@ -29,6 +29,17 @@ Python's part is to tell Lean which elements are uncertain:
   import from a module       the module calls importlib.import_module or __import__
   transition of a field      the state machine for the field has any "unknown" entry
 
+For "uses" arrows of a class diagram the rule is finer since Run 17 (cannot_confirm="fine", the
+default): the arrow A to B is "cannot confirm" only if something unresolved in A could hide a link to
+B. Python sends Lean the classes where a doubt could hide any link (an unresolved name; a call of an
+unknown object) and, beside them, the single links a doubt could hide (a call x.m() on a value of
+unknown type, where B, an ancestor or a descendant of B defines a member m); see hiding.py. Lean
+still decides each arrow from those lists, but the lists themselves are unproved Python. The result
+records the rule under "cannot_confirm_rule" and each arrow's reasons under "cannot_confirm_why".
+cannot_confirm="coarse" (or SPECTRACER_CANNOT_CONFIRM=coarse) restores the rule above exactly: any
+doubt in A makes every false "uses" arrow from A "cannot confirm". Inheritance arrows, module
+diagrams and state diagrams always use the coarse rule.
+
 Class links (inherits, uses) come from mypy by default (see mypy_facts.py); mypy must be installed,
 and there is no fall-back when it is not. With facts="ast" (or SPECTRACER_FACTS=ast) they come from
 spectracer.extract, as they did by default before 2026-12-23 (Run 15). A class-diagram result names
@@ -45,7 +56,7 @@ from pathlib import Path
 
 from .extract import extract
 from .behaviour import START, state_machines
-from . import plantuml
+from . import hiding, plantuml
 from .mermaid import ClassDiagram, DiagramError, ModuleDiagram, StateDiagram, parse
 from .modules import extract_modules
 from .mypy_facts import MypyUnavailable, differences, mypy_facts
@@ -111,6 +122,14 @@ def _outcomes(findings: dict, kinds: tuple[str, ...]) -> dict:
     return {"confirmed": count("confirmed"), "not_found": count("hallucinated"), "cannot_confirm": count("cannotConfirm")}
 
 
+def _unique_text(items) -> list[str]:
+    out: list[str] = []
+    for item in items:
+        if item not in out:
+            out.append(item)
+    return out
+
+
 def _because(doubt: dict[str, list[str]], edges: list[list[str]]) -> dict[str, list[str]]:
     """Why each element that starts a "cannot confirm" arrow is uncertain."""
     return {start: doubt[start] for start in sorted({e[0] for e in edges}) if start in doubt}
@@ -127,7 +146,7 @@ def _coverage(drawn: list[str], in_code: list[str]) -> dict:
 
 def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
           facts: str | None = None, cross_check: bool | None = None, record: str | None = None,
-          notations: str | None = None) -> dict:
+          notations: str | None = None, cannot_confirm: str | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
     rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
@@ -146,22 +165,27 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
 
     notations: "all" (the default since Run 16) also accepts PlantUML, recognised by a line that
     starts with '@startuml'; "mermaid" reads every text as Mermaid, as before Run 16 (a PlantUML
-    text is then refused by the Mermaid parser). SPECTRACER_NOTATIONS sets the default."""
+    text is then refused by the Mermaid parser). SPECTRACER_NOTATIONS sets the default.
+
+    cannot_confirm (class diagrams only): "fine" (the default since Run 17): a false "uses" arrow A
+    to B is "cannot confirm" only if a doubt in A could hide a link to B; "coarse": any doubt in A
+    does, as before Run 17. SPECTRACER_CANNOT_CONFIRM sets the default. The result names the rule
+    under "cannot_confirm_rule" (left out for "coarse" under record="legacy")."""
     notations = notations or os.environ.get("SPECTRACER_NOTATIONS", "all")
     if notations not in ("all", "mermaid"):
         raise ValueError(f"notations must be 'all' or 'mermaid', not {notations!r}")
     if notations == "all" and is_plantuml(diagram_text):
         # the parser is used directly, so every line number is a line of the PlantUML text
         diagram = plantuml.parse(diagram_text)
-        result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml")
+        result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml", cannot_confirm)
         result["notation"] = "plantuml"
         result["ignored"] = plantuml.ignored_counts(diagram_text)
         return result
-    return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid")
+    return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid", cannot_confirm)
 
 
 def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None, cross_check: bool | None,
-           record: str | None, notation: str) -> dict:
+           record: str | None, notation: str, rule: str | None) -> dict:
     if isinstance(diagram, ModuleDiagram):
         return _check_modules(diagram, package_dir)
     if isinstance(diagram, StateDiagram):
@@ -178,8 +202,11 @@ def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None
     record = record or os.environ.get("SPECTRACER_RECORD", "all")
     if record not in ("all", "legacy"):
         raise ValueError(f"record must be 'all' or 'legacy', not {record!r}")
+    rule = rule or os.environ.get("SPECTRACER_CANNOT_CONFIRM", "fine")
+    if rule not in ("fine", "coarse"):
+        raise ValueError(f"cannot_confirm must be 'fine' or 'coarse', not {rule!r}")
     try:
-        return _check_classes(diagram, package_dir, uses, facts, cross_check, record, notation)
+        return _check_classes(diagram, package_dir, uses, facts, cross_check, record, notation, rule)
     except MypyUnavailable as error:        # never a silent fall-back: say why mypy was needed, and both ways out
         if facts == "mypy":
             why = "" if chosen else "mypy is the default source of class links for a class diagram. "
@@ -191,17 +218,23 @@ def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None
 
 
 def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all",
-                   source: str = "ast", cross_check: bool = False, record: str = "all", notation: str = "mermaid") -> dict:
+                   source: str = "ast", cross_check: bool = False, record: str = "all", notation: str = "mermaid",
+                   rule: str = "coarse") -> dict:
     own = extract(package_dir)
     from_mypy = mypy_facts(package_dir) if source == "mypy" or cross_check else None
     facts = own if source == "ast" else from_mypy
     compared = differences(own, from_mypy) if cross_check else None
     # Where a link from a class could be hiding, by kind of link: class -> the places.
     doubt: dict[str, dict[str, list[str]]] = {"inherits": {}, "uses": {}}
+    # The same doubts about "uses" links, each with the kind of link it could hide (the finer rule, Run 17).
+    hide: dict[str, list[dict]] = {}
     for u in facts["unknown"]:
         if uses == "annotations" and u.get("via") == "reference":
             continue            # (mypy facts only) something unknown in code cannot hide an annotation
-        doubt[u["kind"]].setdefault(u["from"], []).append(f'{u.get("why", "unresolved name")} {u["text"]!r} ({u["file"]}:{u["line"]})')
+        said = f'{u.get("why", "unresolved name")} {u["text"]!r} ({u["file"]}:{u["line"]})'
+        doubt[u["kind"]].setdefault(u["from"], []).append(said)
+        if u["kind"] == "uses":
+            hide.setdefault(u["from"], []).append({"doubt": said, **hiding.kind_of(u)})
     if uses == "annotations":
         facts["uses"] = [e for e in facts["uses"] if e["via"] == "annotation"]
     else:       # a call cannot hide an annotation, so call sites count only under the "all" rule
@@ -209,7 +242,9 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         owner = {f["id"]: f["class"] for f in mods["functions"]}
         for call in mods["unresolved_calls"]:
             if owner.get(call["from"]):
-                doubt["uses"].setdefault(owner[call["from"]], []).append(f'unresolved call {call["text"]!r} ({call["file"]}:{call["line"]})')
+                said = f'unresolved call {call["text"]!r} ({call["file"]}:{call["line"]})'
+                doubt["uses"].setdefault(owner[call["from"]], []).append(said)
+                hide.setdefault(owner[call["from"]], []).append({"doubt": said, **{k: call[k] for k in ("hide", "member") if k in call}})
     bind = _binder("class", [c["id"] for c in facts["classes"]], notation)
     bound = {name: bind(diagram.full_names.get(name, name)) for name in diagram.classes}
     drawn_uses = _unique([bound[a], bound[b]] for a, b in diagram.uses)
@@ -228,7 +263,17 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         },
         "uncertain": {kind: sorted(doubt[kind]) for kind in ("inherits", "uses")},
     }
+    split = None
+    if rule == "fine":          # under "coarse" the input to Lean is what it was before Run 17
+        split = hiding.Split(hide, payload["code"]["classes"], [tuple(e) for e in payload["code"]["inherits"]], hiding.members(package_dir))
+        payload["uncertain"]["uses"] = split.anything
+        payload["uncertain"]["usesPairs"] = split.pairs
     findings = _lean(payload)
+    unsure = findings["cannotConfirmUses"]
+    why_uses = None if split is None else [{"edge": e, "because": split.reasons(*e)} for e in unsure]
+    because_uses = _because(doubt["uses"], unsure) if split is None else {
+        start: _unique_text(r["doubt"] for w in why_uses if w["edge"][0] == start for r in w["because"])
+        for start in sorted({e[0] for e in unsure})}
 
     drawn = set(payload["diagram"]["classes"])
     where = {(e["from"], e["to"]): f'{e["file"]}:{e["line"]}' for e in facts["inherits"] + facts["uses"]}
@@ -245,14 +290,14 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         # No matching fact, but the link could be hiding. Unverified: neither an error nor checked.
         "cannot_confirm": {"inherits": findings["cannotConfirmInherits"], "uses": findings["cannotConfirmUses"]},
         "cannot_confirm_because": {"inherits": _because(doubt["inherits"], findings["cannotConfirmInherits"]),
-                                   "uses": _because(doubt["uses"], findings["cannotConfirmUses"])},
+                                   "uses": because_uses},
         "outcomes": _outcomes(findings, ("Inherits", "Uses")),
         "omissions": {
             "inherits": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedInherits"]],
             "uses": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedUses"]],
         },
         # Names the extractor could not resolve on a drawn class: an omission may hide here.
-        "unknown": [u for u in facts["unknown"] if u["from"] in drawn],
+        "unknown": [{k: v for k, v in u.items() if k not in ("hide", "member")} for u in facts["unknown"] if u["from"] in drawn],
         "unchecked_labels": diagram.unchecked_labels,
         "coverage": _coverage(payload["diagram"]["classes"], payload["code"]["classes"]),
     }
@@ -260,6 +305,11 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         result["facts_source"] = {**facts["source"], **facts["notes"]}
     elif record != "legacy":    # under "legacy", absent means our extractor, as before Run 15
         result["facts_source"] = {"tool": "spectracer.extract"}
+    if rule != "coarse" or record != "legacy":      # under "legacy", absent means the coarse rule, as before Run 17
+        result["cannot_confirm_rule"] = rule
+    if why_uses is not None:
+        # Each "cannot confirm" uses arrow with the doubts that could hide it. Worked out by hiding.py: unproved Python.
+        result["cannot_confirm_why"] = {"uses": why_uses, "worked_out_by": "unproved Python (spectracer.hiding)"}
     if compared is not None:
         result["cross_check"] = compared
     return result

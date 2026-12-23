@@ -20,7 +20,8 @@ What is listed as unknown, each with file and line ("why" says which):
   unresolved annotation  an annotation that mypy turned into Any because of an error or
                          of an import it could not follow inside the package
   unresolved import      a name imported from inside the package that mypy could not find
-  call on unknown type   a call whose target mypy types as Any, or did not type at all
+  call on unknown type   a call whose target mypy types as Any, or did not type at all; the entry
+                         also says what the call could be hiding ("hide", since Run 17)
   block skipped by mypy  a block mypy marks unreachable (version, platform) and skips
   mypy error             an error about names, attributes, imports or types on a line of
                          the class, also when a "type: ignore" comment silenced it
@@ -226,10 +227,12 @@ class _Facts:
         if old is None or (old["via"] == "reference" and via == "annotation"):      # an annotation wins, as in the extractor
             self.uses[(src, dst)] = {"from": src, "to": dst, "via": via, "file": file, "line": line}
 
-    def doubt(self, src: str, kind: str, why: str, text: str, file: str, line: int, via: str | None = None) -> None:
-        """via "reference": the unknown is in code, not in an annotation, so it cannot hide an annotation."""
+    def doubt(self, src: str, kind: str, why: str, text: str, file: str, line: int, via: str | None = None,
+              hide: dict | None = None) -> None:
+        """via "reference": the unknown is in code, not in an annotation, so it cannot hide an annotation.
+        hide (Run 17, calls only): what the call could be hiding, {"hide": "object"} or {"hide": "member", "member": m}."""
         entry = {"from": src, "kind": kind, "text": text, "file": file, "line": line, "why": why}
-        self.unknown.setdefault((src, kind, why, text, line), dict(entry, via=via) if via else entry)
+        self.unknown.setdefault((src, kind, why, text, line), dict(dict(entry, via=via) if via else entry, **(hide or {})))
 
 
 def _walker(m: _Mypy):
@@ -249,9 +252,9 @@ def _walker(m: _Mypy):
             for cid in self.stack:
                 self.facts.use(cid, fullname, via, self.rel, line)
 
-        def doubt(self, why: str, text: str, line: int, via: str | None = "reference") -> None:
+        def doubt(self, why: str, text: str, line: int, via: str | None = "reference", hide: dict | None = None) -> None:
             for cid in self.stack:
-                self.facts.doubt(cid, "uses", why, text, self.rel, line, via)
+                self.facts.doubt(cid, "uses", why, text, self.rel, line, via, hide)
 
         def named(self, typ, via: str, line: int, text: str) -> None:
             if typ is None or not self.stack:
@@ -450,7 +453,24 @@ def _walker(m: _Mypy):
                 return
             why = self.untyped(o)
             if why is not None:
-                self.doubt("call on unknown type", why, o.line)
+                self.doubt("call on unknown type", why, o.line, hide=self.hides(o, why))
+
+        def hides(self, o, why: str) -> dict:
+            """What a call on an unknown type could be hiding (Run 17; the three kinds are in hiding.py).
+            "member": x.m() where mypy gives the value x the type Any, and super().m() where the parent is
+            unknown: a method m called on a value of unknown type. "object": every other such call, where
+            the thing called is itself unknown: a name typed Any, an attribute typed Any of a value whose
+            type is known (self.factory()), the result of another call, a call mypy did not type at all."""
+            callee = o.callee
+            if why.endswith("(not typed by mypy)"):
+                return {"hide": "object"}
+            if isinstance(callee, n.SuperExpr):
+                return {"hide": "member", "member": callee.name}
+            if isinstance(callee, n.MemberExpr):
+                typ = self.types.get(callee.expr)
+                if typ is None or isinstance(t.get_proper_type(typ), t.AnyType):
+                    return {"hide": "member", "member": callee.name}
+            return {"hide": "object"}
 
     return Walk
 

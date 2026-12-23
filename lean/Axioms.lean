@@ -14,6 +14,11 @@ open SpecTracer
 #print axioms mem_confirmedUses
 #print axioms mem_cannotConfirmInherits
 #print axioms mem_cannotConfirmUses
+#print axioms mem_hallucinatedUses
+#print axioms couldHide_nil_iff
+#print axioms mem_cannotConfirmUses_of_no_pairs
+#print axioms CouldHide.coarser
+#print axioms hallucinatedUses_finer
 #print axioms Conforms.uses_of_none_unconfirmed
 #print axioms cannotConfirmUses_eq_nil
 #print axioms Reach.mono

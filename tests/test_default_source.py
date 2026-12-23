@@ -97,7 +97,7 @@ class NamesItsSource(unittest.TestCase):
     def test_extractor_result_names_the_extractor(self):
         r = check(CORRECT, SHOP, facts="ast")
         self.assertEqual(r["facts_source"], {"tool": "spectracer.extract"})
-        self.assertEqual(list(r)[-1], "facts_source")
+        self.assertEqual(list(r)[list(r).index("coverage") + 1], "facts_source")       # written right after the older keys
         self.assertIn("**Class links read by:** Spec Tracer's own extractor (the `ast` source).", render(r, CORRECT, "shop.mmd"))
 
     def test_written_the_old_way_the_result_is_the_same_without_that_key(self):

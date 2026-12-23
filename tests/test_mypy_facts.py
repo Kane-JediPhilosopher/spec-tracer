@@ -180,8 +180,8 @@ class Unknowns(unittest.TestCase):
         if line is not None:
             self.assertEqual(entry["line"], line)
 
-    def unconfirmed(self, diagram, kind, because):
-        r = check(diagram, PACKAGE, facts="mypy")
+    def unconfirmed(self, diagram, kind, because, **options):
+        r = check(diagram, PACKAGE, facts="mypy", **options)
         self.assertEqual(r["outcomes"], {"confirmed": 0, "not_found": 0, "cannot_confirm": 1}, r)
         self.assertEqual(r["hallucinations"], {"classes": [], "inherits": [], "uses": []})
         self.assertTrue(r["conforms"])
@@ -206,7 +206,9 @@ class Unknowns(unittest.TestCase):
 
     def test_call_on_a_name_typed_as_any(self):
         self.listed(C + "AnyName", "uses", "call on unknown type", "thing.build", 33)
-        self.unconfirmed(uses("AnyName"), "uses", "call on unknown type 'thing.build' (mypy_unknowns/cases.py:33)")
+        # Pinned to the coarse rule (Run 17). Under the finer rule the call thing.build() cannot hide a link to Wheel,
+        # which defines no "build", so that arrow is not found: see test_hiding.py.
+        self.unconfirmed(uses("AnyName"), "uses", "call on unknown type 'thing.build' (mypy_unknowns/cases.py:33)", cannot_confirm="coarse")
 
     def test_undefined_name_in_an_annotation(self):
         self.listed(C + "UndefinedAnnotation", "uses", "unresolved name", "Missing", 37)

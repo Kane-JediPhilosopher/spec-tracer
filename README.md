@@ -48,7 +48,21 @@ In Python: `check(text, package_dir, cross_check=True, record="legacy")`.
 
 If mypy is needed and is missing, is another version, or is the compiled build, a class-diagram check stops with an error that gives both ways out (the install command above, and the switch); it never falls back to the extractor by itself. Without mypy the tests that need it are skipped and say so, and the same tests run with the extractor.
 
-Every class-diagram result names its source under `facts_source` (`{"tool": "mypy", ...}` or `{"tool": "spectracer.extract"}`), and the report has a line for it. Before Run 15 a result made with the extractor had no such key. With `SPECTRACER_FACTS=ast` a result is the same as before Run 15 in every other key; with `SPECTRACER_RECORD=legacy` as well, the key is left out for the extractor and the result and its report are byte for byte what they were. The analysed code is not imported or run, no cache is written, and no mypy configuration is read (not from the analysed project, not from the current directory, not from `MYPYPATH`). mypy analyses for the Python version and platform it runs on, and the result records both. Each check takes a few seconds longer.
+Every class-diagram result names its source under `facts_source` (`{"tool": "mypy", ...}` or `{"tool": "spectracer.extract"}`), and the report has a line for it. Before Run 15 a result made with the extractor had no such key. With `SPECTRACER_FACTS=ast` a result is the same as before Run 15 in every other key; with `SPECTRACER_RECORD=legacy` as well, the key is left out for the extractor and the result and its report are byte for byte what they were (together with `SPECTRACER_CANNOT_CONFIRM=coarse`, since Run 17; see below). The analysed code is not imported or run, no cache is written, and no mypy configuration is read (not from the analysed project, not from the current directory, not from `MYPYPATH`). mypy analyses for the Python version and platform it runs on, and the result records both. Each check takes a few seconds longer.
+
+### "Cannot confirm" for uses arrows (finer since Run 17)
+
+A drawn arrow with no matching fact is either an error ("not found") or, when the link could be hiding behind something the tool could not resolve, "cannot confirm" (unverified, not an error). Until Run 17 any doubt in a class made every false "uses" arrow from it "cannot confirm". Now, for "uses" arrows of class diagrams, an arrow from A to B is "cannot confirm" only if something unresolved in A could hide a link to B:
+
+- a name that could not be resolved could hide a link to any class;
+- a call of an unknown object (`f()` where `f` is a parameter, or a call of an untyped attribute such as `self.factory()`) could hide a link to any class, since any class could be the thing constructed;
+- a call `x.m()` on a value of unknown type could hide a link to B only if B, an ancestor of B or a descendant of B defines a member named `m`.
+
+Everything else is "not found". The Lean checker still decides each arrow, but from lists that Python works out (`src/spectracer/hiding.py`), and that part is not proved; the report says so beside each reason, and the result records the rule under `cannot_confirm_rule` and each arrow's reasons under `cannot_confirm_why`. Members that a class gets from a base outside the package are not known to the rule. To go back to the old rule exactly:
+
+    SPECTRACER_CANNOT_CONFIRM=coarse ...        # in Python: check(..., cannot_confirm="coarse")
+
+Inheritance arrows, module diagrams and state diagrams use the old rule as before.
 
 ## Related work
 
