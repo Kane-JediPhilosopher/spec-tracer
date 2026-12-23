@@ -1,6 +1,7 @@
 # REMINDERS — Spec Tracer
 
 ## Focus next session (newest first)
+- 2026-12-23: Wave 1 done (Runs 13, 14), uncommitted in the main folder. For the user: (1) commit them as two commits; (2) accept or reverse the three PlantUML judgement calls; (3) whether mypy becomes the default source; (4) go-ahead for Wave 2 (tighten "cannot confirm" for uses; widen the state check; spec sheet template). Still to wire: PlantUML into the check and report commands. Two agent worktrees under .claude/worktrees can be removed once the commits are made.
 - 2026-12-23: the working copy is now `~/projects/spec-tracer` (WSL Linux file system). A parallel work plan (four waves, two jobs at a time, everything reversible) was drafted and is waiting for the user's go-ahead; nothing started. Runs 9 to 12 are still uncommitted.
 - 2026-12-23: Runs 11 and 12 done, uncommitted. For the user to decide: (1) what to do with the bake-off result (Claude's provisional suggestion: keep our extractor as the source, add mypy as an optional second opinion, and fix star imports, aliases and quoted names in ours); (2) tighten the "cannot confirm" rule for uses; (3) whether to widen the state check; (4) commit.
 - 2026-12-23: state survey done (Run Log). For the user to decide: whether and how to widen the state check beyond Enum fields (Claude's provisional suggestion: named value sets first, then single flags and None-or-value as two-state machines).

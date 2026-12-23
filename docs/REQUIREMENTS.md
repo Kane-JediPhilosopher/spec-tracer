@@ -54,6 +54,8 @@ Status: **confirmed** = stated by the user as a requirement. **provisional** = a
 | R-V13 (update) | Archify: credited in the README and kept as eval baseline; optional adapters after state diagrams; its licence read before any of its code or format is adopted. Still no core dependency | confirmed | User, 2026-12-22 | Not yet defined |
 | R-V17 (update) | Diagram coverage: only types whose claims code can confirm. Built: class, module, state. Next, in order: sequence, component, object, activity (in part). Use case, deployment and timing diagrams are rejected with a message. Mermaid and PlantUML for the supported types | confirmed | User, 2026-12-22 | Not yet defined |
 | R-V29 | A drawn arrow has three outcomes: confirmed, not found, cannot confirm. "Cannot confirm" is labelled unverified and is not an error | confirmed | User, 2026-12-23 | Run Log, Run 8 |
+| R-V30 | Class links come from mypy by default (pinned version), with our extractor as the switchable alternative and cross-check | confirmed | User, 2026-12-23 | Run Log, Runs 13 and 15 |
+| R-V31 | PlantUML class and state diagrams are accepted; a solid arrow between classes is an association and is refused until associations can be checked | confirmed | User, 2026-12-23 | Run Log, Runs 14 and 16 |
 
 ## Documentation
 

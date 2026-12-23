@@ -12,6 +12,128 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-23 — Run 18: state check widened to named value sets
+
+**Change under test:** one change, in `behaviour.py` only. A state field may hold, besides Enum members: string literals, module-level or class-level constants (upper-case names bound to a literal), and module-level aliases of Enum members. Baseline: commit after Wave 1, Enum only.
+
+**Bar (written 2026-12-23, before the work):**
+- Reversible: a switch (`SPECTRACER_STATE_VALUES=enum`, and a function argument) restores Enum-only behaviour exactly; with it set, every existing result is unchanged. Existing tests pass untouched.
+- Fixture with one class per form: string literals; integer constants; string constants; aliases of Enum members; guards written with `is`, `==`, `!=`, `in (...)` and `not in (...)`. For each, the extracted states, initial state and transitions equal a hand-written expectation, and a matching state diagram conforms while one with a false transition fails.
+- No false state fields: an attribute that is also assigned a value outside a closed set (a parameter, a call result, an arbitrary expression) is either not treated as a state field or has that write listed under unknown; it is never silently narrowed. A fixture tests it.
+- Unknown writes are never dropped (same kinds as today).
+- Real code, report only, no tuning afterwards: state fields found before and after on the five development repos and on rq, websockets and minigrid from the survey folder (not httpcore or apscheduler, which are reserved as held out). Up to 10 newly found fields are read and classed as real lifecycle state or not.
+- `check.py` and Lean are not edited. If the state check cannot use the new values without a change there, that is reported, not done.
+
+**Settings:** Python 3.12.3, lark 1.3.1, Lean 4.37.1, WSL2 Linux file system; own worktree.
+
+---
+
+## 2026-12-23 — Run 17: "cannot confirm" for uses arrows only when the doubt could hide that link
+
+**Change under test:** one change. Today any unresolved call or name in a class makes every false "uses" arrow from it unverified (Run 10: all 9 removed uses links passed as cannot confirm). New rule: a drawn uses arrow A to B with no fact is cannot confirm only if something unresolved in A could hide a reference to B: an unresolved name; a call of an unknown object (it could be any class); or a call `x.m()` on an unknown value where B, an ancestor of B or a descendant of B defines `m`. Otherwise it is not found. Baseline: commit after Run 16.
+
+**Bar (written 2026-12-23, before the work):**
+- Reversible: a switch restores the old, coarse rule exactly; each result records which rule was used.
+- The split is still decided in Lean. The Lean input, `Conforms` and `check_clean_iff` are updated to the finer relation, no `sorry`, only the standard three axioms; the state-diagram theorems still compile. Which pairs "could hide" is computed in Python and is unproved; the report says so where it lists the reason.
+- Run 10's 9 removed uses links, under both fact sources: counts of not found and cannot confirm, with the reason for each that stays cannot confirm. None is confirmed. No target, but if fewer than 5 of 9 become not found the cause is explained.
+- No new false errors: on the saved diagrams of the five repos, under both fact sources, every arrow that was cannot confirm before and is not found after is read against the code. Each one that is a real link is a checker error and is listed; the count is the main result.
+- A fixture has one test per reason kind in each direction (could hide; could not).
+- Existing tests: any that change are listed with the reason; none deleted.
+
+**Settings:** as Run 18.
+
+---
+
+## 2026-12-23 — Run 16: PlantUML accepted by the check and the report command
+
+**Change under test:** one change. `check` and `python -m spectracer.report` accept PlantUML text (recognised by `@startuml`), using the Run 14 parser. Baseline: commit after Run 15.
+
+**Bar (written 2026-12-23, before the work):**
+- A PlantUML diagram gives the same result as its Mermaid equivalent for every fixture pair from Run 14, plus two keys: the notation, and the counts of ignored constructs by kind. The report shows both. Line numbers in findings and errors are PlantUML lines.
+- Mermaid input gives byte-identical results to before.
+- pyparsing's published `.puml` run through the report command unchanged gives Run 14's counts.
+- Existing tests pass untouched.
+
+**Settings:** as Run 18.
+
+---
+
+## 2026-12-23 — Run 15: mypy becomes the default source of class links
+
+**Change under test:** one change (the user's decision, 2026-12-23). For class diagrams the default fact source is mypy; `facts="ast"` or `SPECTRACER_FACTS=ast` restores our extractor. Baseline: commit after Wave 1 (default: our extractor).
+
+**Bar (written 2026-12-23, before the work):**
+- Reversible: with the switch set to `ast`, every result is byte-identical to the baseline.
+- No silent fall-back: if mypy 2.5.0 (pure-Python build) is not installed, a class-diagram check stops with an error that gives both ways out (the install command; the switch). Module and state diagrams do not need mypy and work without it.
+- Every result now names its fact source.
+- Tests: tests that are about our extractor's own behaviour are pinned to `ast` explicitly; each such pin is listed with the reason. Tests that state a verdict keep their assertions; any assertion that has to change because mypy sees more is listed with the old and new value and the reason. None deleted. The suite passes with mypy installed; without mypy, the tests that need it are skipped and say so.
+- Spec Tracer's own diagrams in `docs/diagrams` still conform under the new default (dogfood test).
+- README says how to install mypy and how to switch back.
+
+**Settings:** as Run 18, mypy 2.5.0 pure-Python build.
+
+---
+
+## 2026-12-23 — Run 14: PlantUML parser (class and state diagrams)
+
+**Change under test:** one addition. A new file `src/spectracer/plantuml.py` reads a PlantUML subset and produces the same diagram objects as the Mermaid parser. Nothing existing is edited, so removing the file undoes it. Baseline: commit 510f3e1, Mermaid only.
+
+**Bar (written 2026-12-23, before the work):**
+- Subset: class diagrams (class, abstract class and interface declarations with or without a body, `as` aliases, quoted names, inheritance and dependency arrows in both directions, packages and namespaces flattened) and state diagrams (`[*]`, transitions with labels, a `title Class.field` naming the subject).
+- Nothing is skipped silently. Lines that carry no claim (notes, skinparam, hide, layout hints, members inside a class body) are ignored and counted in the result; arrows the tool cannot check (composition, aggregation, plain association) and anything else outside the subset are refused with the line number, as the Mermaid parser does.
+- Equivalence: every existing Mermaid fixture diagram for classes and states, rewritten in PlantUML, gives an equal diagram object and an identical check result.
+- Real file: pyparsing's own published `.puml` is parsed directly. Reported: what was ignored, what was refused, and every difference in classes and arrows from the hand transcription used in Run 9, each explained. If the file cannot be parsed without edits, the edits needed are listed and that counts as a miss.
+- `mermaid.py`, `check.py` and all existing tests are untouched; the existing 160 tests pass. Wiring the parser into `check` and the report command is a later step, after Run 13.
+
+**Settings:** Python 3.12.3, lark 1.3.1, Lean 4.37.1, WSL2 Linux file system; starting point commit 510f3e1; built in its own git worktree.
+
+**Results (2026-12-23; built by a background agent; Claude applied its patch to the main folder and re-ran the suite):**
+- New: `src/spectracer/plantuml.py` (535 lines), 4 PlantUML fixtures, `tests/test_plantuml.py` (33 tests). 193 tests pass (the 160 existing, untouched, plus 33). `mermaid.py`, `check.py` and existing tests unchanged. One line added to Spec Tracer's own module diagram so the self-check stays true.
+- Nothing skipped silently, per the agent's tests: 21 ignored-and-counted cases, 55 refusal cases plus 9 wrapper cases, each with the right line number.
+- Equivalence: 4 hand-written PlantUML fixtures, plus mechanical rewrites of the 3 Mermaid fixture files, 29 inline test diagrams, Spec Tracer's own class diagram and the 7 real-repo class diagrams. Each gives an equal diagram object and an identical check result.
+- pyparsing's published `.puml`: parsed unchanged, nothing refused. Ignored and counted: 153 members, 7 colours, 3 groups, 3 hidden arrows, 2 hide lines, and 5 single items. 66 classes and the same 63 inheritance arrows as the hand transcription. Differences from Run 9's transcription: 6 classes fewer (written inside another class's braces, which PlantUML reads as member text; the transcription had guessed they were classes) and 1 more (`globals`, which the transcription dropped).
+- Check on it: 52 confirmed, 8 arrows not found, 3 cannot confirm (all identical to Run 9); 2 classes not found (Run 9: 1; the extra is `globals`); 71 omissions (Run 9: 84; the 13 fewer all involve the six classes no longer drawn).
+- Judgement calls by the agent, for the user to accept or reverse: (1) `-->` between classes is read as "uses", as the Mermaid parser reads it; one constant (`ASSOCIATION_AS_USES`) switches it to refused. (2) A class with a blank name is ignored and counted, not refused; without this the real file would not parse unchanged. (3) Packages and namespaces do not change a class's name.
+- Limits: the ignored counts are available from the parser but not yet in the check result (needs the wiring deferred by the bar); in a state diagram that starts before line 5, label line numbers in a check result shift; constructs were checked against PlantUML's documentation, PlantUML itself was not run; module diagrams are not covered.
+- Bar: met on every item, subject to judgement call (2).
+- 2026-12-23, after the user's decision: `-->` between classes now follows the UML reading (a directed association) and is refused by default, since an association is not yet a checkable claim; `ASSOCIATION_AS_USES = True` restores the earlier reading. Five tests in `tests/test_plantuml.py` (new in this run) were adjusted by Claude to the new default; 33 pass. pyparsing's file is unaffected (it has no such arrow outside hidden layout arrows). The Mermaid parser still reads its `-->` as "uses": a known inconsistency, not changed.
+
+---
+
+## 2026-12-23 — Run 13: mypy as a source of class links, behind a switch
+
+**Change under test:** one change. Class links (inherits, uses) can be taken from mypy, pinned to one version, in place of our extractor. Chosen by a switch (`facts="mypy"` or `SPECTRACER_FACTS=mypy`); the default stays our extractor in this run, and making mypy the default is the user's decision after these results. Module imports and state machines stay with our code. Baseline: commit 510f3e1 with our extractor; and Run 12's prototype numbers for mypy.
+
+**Bar (written 2026-12-23, before the work):**
+- Reversible: with the switch off, every result is identical to the baseline and the 160 existing tests pass unchanged. mypy is an optional install; asking for it when it is absent gives a clear error, never a silent fall-back. Each result records which source was used.
+- The analysed code is never imported or run, and no cache or other file is written into the analysed folder.
+- Unknowns are never dropped: blocks mypy skips as unreachable, bases or names it types as unknown, and files it cannot analyse are listed under "unknown" and count towards "cannot confirm". A fixture tests each.
+- Run 10's seeded changes, with the switch on: of the 9 added links with static evidence at least 8 are reported; the control claims no link; none of the 14 removed links stays confirmed. Per case outcome reported.
+- The existing class-diagram tests are also run with the switch on. Every test whose result differs is listed with the reason, classed as mypy right, extractor right, or difference of definition. None is deleted or changed.
+- The 6 saved class diagrams of the five real repos, with the switch on: counts of confirmed, not found, cannot confirm and omissions beside the baseline's; up to 20 changed findings per diagram read against the code and classed.
+- Cross-check: when asked, the result lists links that only one of the two sources has.
+- Lean is not changed. Time and peak memory per repo are reported.
+- Not in this run: a fresh held-out repo (planned for a later run with the tool frozen).
+
+**Settings:** as Run 14, plus the pinned mypy version, recorded with the results.
+
+**Results (2026-12-23; built by a background agent in its own worktree; Claude applied the patch to the main folder beside Run 14's and re-ran the suite; findings judged by the agent):**
+- mypy 2.5.0, pure-Python build (`uv pip install --no-binary mypy "mypy==2.5.0"`), declared as an optional extra. The compiled build cannot be used and is refused with a clear error, as is any other version.
+- New: `src/spectracer/mypy_facts.py` (647 lines), a fixture, 34 tests. About 50 lines touched in `check.py` and 15 in `report.py`. Lean, `extract.py`, `modules.py` untouched.
+- Claude's runs in the main folder with both patches: 227 tests pass with mypy installed (84 s); 227 pass with 27 skipped without it (31 s).
+- Reversible: with the switch off, 28 checks compared as JSON and as rendered reports are byte-identical to the baseline; the 160 existing tests pass unchanged. Missing mypy gives an error, no fall-back. A result names its source only when mypy was used (writing it always would have broken byte-identity).
+- Analysed code not run, nothing written, no config picked up: tested with planted config files and a lure package.
+- Unknowns: each kind in the bar has a test and gives cannot confirm, never not found.
+- Seeded changes (27): added links with static evidence reported, extractor 6 of 9, mypy 8 of 9 (still silent: through a helper function). No-evidence cases: 2 flagged, 1 silent (`getattr` by name), same for both. Control: no link. Removed links: 5 inheritance not found, 9 uses cannot confirm, 0 stay confirmed, same for both.
+- Existing tests with the switch on: 4 of 160 differ. 3 are differences in the wording or length of the unknown list with the same verdict. 1 is a case where mypy alone would have confirmed a false arrow (a class name read before a local assignment of the same name); the adapter catches it and gives cannot confirm, where the extractor gives not found. Classed extractor right.
+- Seven saved class diagrams, confirmed / not found / cannot confirm / omissions, extractor then mypy: itsdangerous, its first draft, cachetools and tinydb identical. tenacity 87/1/6/35 then 94/0/0/39. pyparsing first draft 158/2/26/46 then 181/1/4/90. pyparsing published 52/8/3/84 then 55/8/0/124.
+- Changed findings read: tenacity 11 of 11, pyparsing first draft 20 of 67, pyparsing published 20 of 43; mypy right in all 51 (star imports, quoted names in subscripts, aliases, sibling nested classes). The extractor has no link that mypy lacks on any repo.
+- Cost: 4 to 8 s and 80 to 116 MB per repo, against under 1 s and 36 MB. The unknown list grows a lot under mypy (pyparsing 5 to 143 entries), mostly calls on untyped values.
+- Fragile: relies on mypy internals and, in three places, on the text of mypy's error messages; results depend on the Python version mypy runs under; only 3.12 on Linux exercised.
+- Bar: met on every item. Not done, as the bar says: a fresh held-out repo.
+
+---
+
 ## 2026-12-23 — Run 12: bake-off, existing analysers against the current extractor
 
 **Change under test:** none to the tool. Compares fact-gathering by two or three existing analysers with Spec Tracer's extractor as it stands after Run 11. Baseline: the extractor's own results on the same inputs.

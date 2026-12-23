@@ -104,3 +104,10 @@
 - 2026-12-23 — Copy the whole repo into the WSL Linux file system and continue there, for speed — User. Copied to `~/projects/spec-tracer`; the Desktop copy is left as it was, as a fallback, and is no longer the working copy — Claude
 - 2026-12-23 — Copy verified in the new location: same git state as the Desktop copy, Lean builds, 160 tests pass in 13 s (70 to 150 s on the Windows drive). Recorded in this copy only — Claude
 - 2026-12-23 — Asked for three commits: Run 9 diagrams, the shadowing fix, the masterfile records — User
+- 2026-12-23 — Proceed with the parallel plan — User. This accepts mypy as a source of class links (Run 13) and the PlantUML parser (Run 14) as Wave 1. Bars written first; mypy's switch defaults to off until the user sees results — Claude
+- 2026-12-23 — Run 14 recorded: PlantUML parser built, bar met, 193 tests pass; patch applied to the main folder, uncommitted. Three judgement calls await the user. Run 13 (mypy) still running — Claude
+- 2026-12-23 — Run 13 recorded: mypy as a switched source of class links, bar met; mypy right in all 51 changed findings read; default still the extractor. Both Wave 1 patches applied to the main folder, 227 tests pass, uncommitted. mypy 2.5.0 installed in the project environment — Claude
+- 2026-12-23 — PlantUML judgement calls: `-->` between classes follows PlantUML's and UML's convention (association), so it is refused for now, not read as "uses"; the other two (blank-named class ignored and counted; packages do not rename classes) agreed — User
+- 2026-12-23 — Commit Wave 1 — User
+- 2026-12-23 — Make mypy the default source of class links; plan how the adapter can cover its blind spots — User. (Claude had suggested waiting for the held-out run; the user decided to switch now. The held-out run in Wave 4 will test it.)
+- 2026-12-23 — Proceed with Wave 2 — User. Bars written for Runs 15 (mypy default), 16 (PlantUML wired in), 17 (finer "cannot confirm" rule), 18 (state values) — Claude

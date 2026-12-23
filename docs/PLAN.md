@@ -134,13 +134,17 @@ Update 2026-12-21, later the same day: Q4, Q6, Q11, Q12, Q13, Q14 and Q15 answer
 | When the GitHub repo is created: select the MITNC-1.0 licence (asked by the user 2026-12-22). Before applying: confirm the exact licence text and identifier (Claude has not verified "MITNC-1.0" against a licence list), and add the LICENSE file and the `license` field in `pyproject.toml` | User decides, Claude applies | done 2026-12-23 by the user: LICENSE added on GitHub (identifier LicenseRef-MITNC-1.0); Claude must not edit it. The `license` field in `pyproject.toml` is not added |
 | Confirm or reverse Claude's change to "uses" (annotations plus references in the body; a reference to the class's own ancestor optional) | User | **approved 2026-12-22, on condition it stays reversible.** Switch added: `check(..., uses="annotations")` or `SPECTRACER_USES=annotations` restores the old rule; each result records which rule was used |
 
-### Draft plan for the next work (Claude, 2026-12-23; provisional, the user said "don't start yet")
+### Draft plan for the next work (Claude, 2026-12-23; **accepted by the user 2026-12-23: "Proceed with the parallel plan."** Wave 1 started)
 - Rules: at most two background jobs at once; each job owns named files; one change per run with the bar first; everything reversible (user's instruction: switches with the old behaviour kept, one commit per job, nothing deleted, no pushed history rewritten).
 - Step 0: commit and push Runs 9 to 12 (needs the user's word).
 - Wave 1: mypy as the source of class links, pinned, behind a switch (Run 13) alongside a PlantUML parser; Claude picks two fresh held-out repos and reads Archify's licence.
 - Wave 2: tighten "cannot confirm" for uses (after mypy) alongside widening the state check to text values and constants; Claude drafts the spec sheet template.
 - Wave 3: the harness and Claude Code skill alongside sequence diagrams against the call graph.
 - Wave 4: one held-out run with the tool frozen; nested states and single flags; then Archify adapters and output for build pipelines.
+
+### Wave 1 foreground notes (Claude, 2026-12-23; provisional)
+- Archify's licence, read from its repository on 2026-12-23: Apache-2.0. An adapter that only writes Archify's file format includes none of its code, so no licence condition applies to it. Copying or adapting its code would need its licence text and notices kept for those parts and changes stated; whether that sits well beside this repo's own licence is the user's call. Not legal advice.
+- Held-out repos proposed for the Wave 4 run: httpcore 1.0.9 (BSD, about 7,100 lines; holds state in an Enum) and apscheduler 3.11.4 (MIT, about 5,700 lines; holds state in integer constants). Spec Tracer has never been run on either and no fix was made against them. Caveat: the state survey's script scanned both, and Claude knows from it how each holds state.
 
 ## Surveys and research notes — nothing decided
 
