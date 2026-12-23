@@ -12,6 +12,33 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-23 — Run 19: Enums as real code writes them (one-line member definitions; reached through the object)
+
+**Change under test:** one change, in `behaviour.py` only, on top of Run 18. The Enum reader also understands members defined by unpacking on one line (`A, B, C = range(3)`, `A, B = 1, 2`), and state writes and guards that reach the Enum through the object or class (`self.Status.X`, `cls.Status.X`, `Owner.Status.X`, where `Status` is an Enum nested in or bound on the class or an ancestor). Baseline: main folder after Run 18.
+
+**Bar (written 2026-12-23, before the work):**
+- Reversible: a switch restores the Run 18 behaviour exactly (saved outputs byte-identical on all fixtures and the eight packages); existing tests pass untouched.
+- Fixture with one class per form; states, initial state and transitions equal hand-written expectations; a matching diagram conforms and one with a false transition fails.
+- No over-reach, each tested: unpacking in a class that is not an Enum creates no states; `self.X.Y` where `X` is not an Enum is an unknown write, not a state; an Enum member bound by an expression the reader cannot evaluate is listed as unknown, not guessed.
+- Real code. Expected before running, from Run 18's side scan: websockets `Protocol.state` and the legacy protocol's `state`, and rq `RQScheduler._status` and `WorkerPool.status`, are found. Reported: fields found before and after on the same eight packages (not httpcore or apscheduler).
+- First state diagram on real code: for websockets `Protocol.state`, a state diagram is drawn from reading the code and saved before the tool is run on that field; one check; every finding read against the code and classed as true or checker error; unknown writes counted. No change to the code after seeing it.
+- `check.py` and Lean are not edited.
+
+**Settings:** as Run 18.
+
+**Results (2026-12-23; built by a background agent on top of Run 18; Claude applied the patch to the main folder):**
+- Change: `behaviour.py` only (+230 / −9), a fixture package, 11 diagrams, 20 tests, and the websockets first-draft diagram. Switch: `SPECTRACER_STATE_ENUMS=plain` restores Run 18 exactly (19 saved outputs byte-identical).
+- Fixture: 11 classes, one per form; extraction matched the hand lists on the first run; matching diagrams conform, false ones fail. Over-reach tests pass.
+- Real code, fields found before then after: rq 2 then 4 (adds `RQScheduler._status`, `WorkerPool.status`); websockets 0 then 4 (`Protocol.state`, the legacy protocol's `state`, and the client and server protocols). All four fields the bar expected were found. The other six packages: 0 and 0.
+- First state diagram on real code (websockets `Protocol.state`, drawn before the tool ran on it, checked once): does not conform. 4 transitions confirmed, all correct. 3 cannot confirm, all true in the code (set from a constructor parameter or in subclasses). 9 findings in total: 4 true (those 3, and 1 real omission the diagram missed: a closed connection can be "closed" again) and 5 checker errors.
+- The 5 checker errors: 3 false omissions because the guard tests `self._state`, the attribute behind the `state` property, which the tool does not connect to `state`; 2 method labels reported as wrong although the transition is made in a subclass, which the tool had itself listed as unknown.
+- Needs a change outside this run's files (not made): a drawn state that is an unread Enum member is reported as an error, not cannot confirm; labels are not made uncertain by unknown writes.
+- Not examined: `RQScheduler._status` gives 22 transitions for 3 states with 10 unknowns, which looks coarse.
+- Incident: Claude rebuilt the Lean program in the main folder while this job's tests were using it; one test run failed for that reason and passed on re-run. The websockets check ran with the earlier build.
+- Bar: met on every item. On real code the state check now reaches real state machines but is not yet reliable on them (5 checker errors in 9 findings).
+
+---
+
 ## 2026-12-23 — Run 18: state check widened to named value sets
 
 **Change under test:** one change, in `behaviour.py` only. A state field may hold, besides Enum members: string literals, module-level or class-level constants (upper-case names bound to a literal), and module-level aliases of Enum members. Baseline: commit after Wave 1, Enum only.
@@ -25,6 +52,17 @@ Each run is one dated section with:
 - `check.py` and Lean are not edited. If the state check cannot use the new values without a change there, that is reported, not done.
 
 **Settings:** Python 3.12.3, lark 1.3.1, Lean 4.37.1, WSL2 Linux file system; own worktree.
+
+**Results (2026-12-23; built by a background agent; Claude applied the patch to the main folder and re-ran the suite in both modes):**
+- Change: `behaviour.py` only (+342 / −33 lines), plus a fixture package, 6 diagrams and 19 tests. `check.py` and Lean untouched; no edit there was needed.
+- Reversible: with the switch set to Enum-only, 17 saved outputs (8 real packages, 9 fixture packages) are byte-identical to before. Claude's runs: 246 tests pass by default and 246 pass with `SPECTRACER_STATE_VALUES=enum`.
+- Fixture: six classes, one per form (string literals; class-level and module-level integer constants; string constants from another module; Enum aliases; mixed guards). Extraction matched the hand-written expectations on the first run; each matching diagram conforms and each with a removed transition fails.
+- No false state fields, tested: a boolean flag, a None-or-value attribute, an attribute set only in `__init__`, mixed strings and integers, and bare integers are not taken. Out-of-set writes stay under unknown.
+- **Real code: 0 new state fields on the eight packages.** Before and after: only rq, 2 Enum fields, unchanged.
+- Why, from a side scan by the agent (no tuning done): websockets holds real state in exactly the targeted form (aliases of Enum members), but its Enum defines its members by tuple unpacking (`A, B, C, D = range(4)`), which the existing Enum reader does not read; a scratch copy with one member per line is read correctly. rq has two more real state fields written as `self.Status.X`, not handled. State set through a property or from a parameter is not handled either.
+- A gap found in passing and closed in the new mode only: a method whose only write was `setattr(self, "field", ...)` was skipped silently before.
+- The rules for taking a non-Enum field (at least two values, one written outside `__init__`) are the agent's choice and no real field exercised them.
+- Bar: met on every item. The run's own purpose, reaching more real code, was not achieved on this sample.
 
 ---
 
@@ -42,6 +80,15 @@ Each run is one dated section with:
 
 **Settings:** as Run 18.
 
+**Results (2026-12-23; background agent; Claude applied the cumulative patch, rebuilt Lean and re-ran the suite):**
+- New `src/spectracer/hiding.py` (160 lines) works out which links each doubt could hide; switch `SPECTRACER_CANNOT_CONFIRM=coarse` restores the old rule (byte-identical on 85 saved cases when combined with the legacy record switch from Run 15). Each class result records the rule used.
+- Lean: `Uncertain` gains the list of hideable pairs; `Conforms` and `check_clean_iff` updated; new lemmas including one that the fine rule never turns an error into a pass (`hallucinatedUses_finer`). Builds with no `sorry`; every theorem depends on at most the standard three axioms (Claude re-ran the axiom listing). The pairs themselves are computed by unproved Python and the report says so.
+- Run 10's 9 removed uses links, same under both sources: 5 now not found, 4 stay cannot confirm (each has a call of an unknown object, which could be any class), 0 confirmed. Nothing else moved in the 28 seeded cases.
+- No new false errors: across the saved class diagrams under both sources, 2 arrows moved from cannot confirm to not found (pyparsing first draft, extractor source). Both read against the code: neither is a real link (they were the drawer's over-drawing noted in Run 9). Checker errors introduced: 0.
+- Four existing tests held only under the coarse rule and are now pinned to it, with the fine outcome asserted in new tests; listed in the agent's report. So "existing tests untouched" is not met for those four; none deleted.
+- Known gaps, not tuned: members inherited from a base outside the package are unknown to the rule, so a call on such a member can give not found; under mypy, any mypy error in a class still counts as "could hide anything".
+- Bar: met, except the four pinned tests noted above.
+
 ---
 
 ## 2026-12-23 — Run 16: PlantUML accepted by the check and the report command
@@ -55,6 +102,13 @@ Each run is one dated section with:
 - Existing tests pass untouched.
 
 **Settings:** as Run 18.
+
+**Results (2026-12-23; background agent):**
+- `check` and the report command accept PlantUML (recognised by `@startuml`); the result and report show the notation and the ignored counts by kind; line numbers are PlantUML lines. Switch `SPECTRACER_NOTATIONS=mermaid` turns it off.
+- Each fixture pair gives the same result as its Mermaid equivalent. Mermaid input unchanged.
+- pyparsing's `.puml` through the report command: with the extractor, Run 14's numbers exactly (52 confirmed, 8 arrows and 2 classes not found, 3 cannot confirm, 71 omissions). With mypy: 55 confirmed, 8 and 2 not found, 0 cannot confirm, 111 omissions.
+- Limit: a PlantUML label containing `%%` is still refused.
+- Bar: met. (No existing test changed in this run; those changed by Run 15 stay changed.)
 
 ---
 
@@ -71,6 +125,14 @@ Each run is one dated section with:
 - README says how to install mypy and how to switch back.
 
 **Settings:** as Run 18, mypy 2.5.0 pure-Python build.
+
+**Results (2026-12-23; background agent):**
+- Default source for class diagrams is mypy; `facts="ast"` or `SPECTRACER_FACTS=ast` restores the extractor. Without mypy a class-diagram check stops with an error naming both ways out; module and state diagrams are unaffected.
+- Byte-identity under `ast`: met only with a second switch. The bar asked both for byte-identical results and for every result to name its source; these conflict, so `SPECTRACER_RECORD=legacy` was added. With `ast` plus legacy, all 85 saved cases are identical to the baseline; with `ast` alone the only difference is the added source key and one report line.
+- Pins to the extractor, each listed with its reason: the scoping, re-export and nesting tests (they test the extractor itself), the pyparsing PlantUML numbers from Run 14, and the extractor side of the cross-check.
+- Assertions changed because mypy lists more unknowns: three (one reason text; the unknown lists for itsdangerous, 0 to 2 entries, and tinydb, 1 to 20). Old values are kept and still tested under the extractor. One import line added to seven test files so they skip with a message when mypy is absent. Nothing deleted.
+- Spec Tracer's own diagrams conform under the new default.
+- Bar: met, with the byte-identity item qualified as above.
 
 ---
 

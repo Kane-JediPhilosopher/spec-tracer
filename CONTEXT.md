@@ -111,3 +111,13 @@
 - 2026-12-23 — Commit Wave 1 — User
 - 2026-12-23 — Make mypy the default source of class links; plan how the adapter can cover its blind spots — User. (Claude had suggested waiting for the held-out run; the user decided to switch now. The held-out run in Wave 4 will test it.)
 - 2026-12-23 — Proceed with Wave 2 — User. Bars written for Runs 15 (mypy default), 16 (PlantUML wired in), 17 (finer "cannot confirm" rule), 18 (state values) — Claude
+- 2026-12-23 — Wave 1 committed (4dad9fc, 99de3c4, 668c256). Wave 2 started: one job for Runs 15 to 17, one for Run 18. Draft spec sheet template written to `docs/SPEC_SHEET_TEMPLATE.md` for the user's review; a draft plan for the mypy adapter's blind spots is in the plan sidebar. Both provisional — Claude
+- 2026-12-23 — Run 18 recorded: state values widened, bar met, 246 tests pass in both modes, but 0 new state fields on eight real packages; the blockers seen are how Enums are defined and reached, not the value kinds. Patch applied to the main folder, uncommitted. Runs 15 to 17 still running — Claude
+- 2026-12-23 — Yes to a next state run on the two cheap obstacles (one-line Enum definitions; Enums reached as `self.Status.X`); schedule association checks for the next round — User. Bar for Run 19 written; association checks added to Wave 3 — Claude
+- 2026-12-23 — Runs 15, 16, 17 and 19 recorded; all applied to the main folder with Run 18, uncommitted. mypy is now the default source; PlantUML is accepted directly; the finer "cannot confirm" rule fails 5 of the 9 false uses arrows with no new false errors; the state check now finds real state machines in rq and websockets but gave 5 checker errors in 9 findings on the first real state diagram — Claude
+- 2026-12-23 — Full suite on the main folder with Runs 15 to 19 applied: 550 tests pass (304 s) — Claude
+- 2026-12-23 — Spec sheet format: TOML as the source, with a Markdown rendering generated from it for human review — User
+- 2026-12-23 — Spec sheet: one quote per item; repeated passages stay separate items linked by `duplicate_of`, because an LLM might merge similar but unequal statements — User
+- 2026-12-23 — Spec sheet: enforce one claim per item; sentence count a warning only. Flag this as a possible error source: it may cause downstream bugs or force a revision of assumptions about code verification — User
+- 2026-12-23 — Spec sheet approval: the user assumes people work through GitHub or read the docs directly. Approve by editing the status in the TOML; the tool stamps the fingerprint; git or the pull request review is the record. No approve command or UI — User
+- 2026-12-23 — Asked to commit everything; continuing tomorrow — User

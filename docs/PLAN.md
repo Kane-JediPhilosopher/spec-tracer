@@ -140,11 +140,15 @@ Update 2026-12-21, later the same day: Q4, Q6, Q11, Q12, Q13, Q14 and Q15 answer
 - Wave 1: mypy as the source of class links, pinned, behind a switch (Run 13) alongside a PlantUML parser; Claude picks two fresh held-out repos and reads Archify's licence.
 - Wave 2: tighten "cannot confirm" for uses (after mypy) alongside widening the state check to text values and constants; Claude drafts the spec sheet template.
 - Wave 3: the harness and Claude Code skill alongside sequence diagrams against the call graph.
+- Added 2026-12-23 at the user's request: association checks join Wave 3 (a class holds a lasting reference to another, read from field assignments and annotations; then the solid arrow in PlantUML, and possibly Mermaid, becomes checkable instead of refused). Run 19 (Enums as real code writes them) runs beside the rest of Wave 2.
 - Wave 4: one held-out run with the tool frozen; nested states and single flags; then Archify adapters and output for build pipelines.
 
 ### Wave 1 foreground notes (Claude, 2026-12-23; provisional)
 - Archify's licence, read from its repository on 2026-12-23: Apache-2.0. An adapter that only writes Archify's file format includes none of its code, so no licence condition applies to it. Copying or adapting its code would need its licence text and notices kept for those parts and changes stated; whether that sits well beside this repo's own licence is the user's call. Not legal advice.
 - Held-out repos proposed for the Wave 4 run: httpcore 1.0.9 (BSD, about 7,100 lines; holds state in an Enum) and apscheduler 3.11.4 (MIT, about 5,700 lines; holds state in integer constants). Spec Tracer has never been run on either and no fix was made against them. Caveat: the state survey's script scanned both, and Claude knows from it how each holds state.
+
+### Risk flagged by the user (2026-12-23): one claim per spec item
+- Enforced by the user's decision, and flagged by the user as a possible source of downstream bugs or of having to revise assumptions about verification. Details and a first guard are in `docs/SPEC_SHEET_TEMPLATE.md`, "Known risk". To be measured when the spec sheet skill is built.
 
 ## Surveys and research notes — nothing decided
 
