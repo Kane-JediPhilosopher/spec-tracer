@@ -23,7 +23,7 @@ import ast
 import builtins
 from pathlib import Path
 
-from .extract import _annotation_names, _class_nodes, _dotted, _follow, _imports, _module_name, extract
+from .extract import _annotation_names, _class_nodes, _dotted, _follow, _imports, _module_name, _Scopes, extract
 
 _BUILTINS = set(dir(builtins))
 _FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -66,13 +66,14 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
             bases.setdefault(e["from"], []).append(e["to"])
     has_outside_base = {e["from"] for e in class_facts["inherits"] if not e["internal"]}
 
-    parsed, modules = [], {}
+    parsed, modules, scopes = [], {}, {}
     for path in sorted(root.rglob("*.py")):
         module = _module_name(root, path)
         text = path.read_text(encoding="utf-8")
         rel = path.relative_to(root.parent).as_posix()
         modules[module] = {"id": module, "file": rel, "lines": len(text.splitlines())}
         parsed.append((module, path.name == "__init__.py", ast.parse(text, filename=str(path)), rel))
+        scopes[module] = _Scopes(text, parsed[-1][2], str(path))
 
     functions: dict[str, dict] = {}
     methods: dict[str, dict[str, str]] = {}
@@ -110,6 +111,13 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
 
     for module, is_package, tree, rel in parsed:
         names: dict[str, str] = {}
+        # An import made inside a function binds the name in that function only: scoped[True] holds
+        # those imports, scoped[False] the module's own. "names" keeps both, for the import facts.
+        scoped: dict[bool, dict[str, str]] = {True: {}, False: {}}
+        in_function = scopes[module].in_function
+        # "global", "local" or "import": what a name written at a node is bound to, by Python's scoping.
+        # A "local" name is a variable of a function, whatever class, function or module shares its name.
+        binding = scopes[module].binding
 
         def add_import(full: str, line: int) -> None:
             target = _longest_module(full, modules)
@@ -123,6 +131,7 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
                 for alias in node.names:
                     head = alias.name.split(".")[0]
                     names[alias.asname or head] = alias.name if alias.asname else head
+                    scoped[in_function(node)][alias.asname or head] = names[alias.asname or head]
                     add_import(alias.name, node.lineno)
             elif isinstance(node, ast.ImportFrom):
                 base = node.module or ""
@@ -133,6 +142,7 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
                 for alias in node.names:
                     full = f"{base}.{alias.name}" if base else alias.name
                     names[alias.asname or alias.name] = full
+                    scoped[in_function(node)][alias.asname or alias.name] = full
                     add_import(full, node.lineno)
 
         # anywhere in the module, including module level: a call that imports by a computed name
@@ -149,10 +159,11 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
             found = set()
             for name in _annotation_names(_direct(annotation)):
                 head, _, rest = name.partition(".")
-                if f"{module}.{name}" in class_ids:
+                bound = binding(annotation, head)
+                if bound == "global" and f"{module}.{name}" in class_ids:
                     found.add(f"{module}.{name}")
-                elif head in names:
-                    full = _follow(names[head] + (f".{rest}" if rest else ""), class_ids, all_names)
+                elif bound != "local" and head in scoped[bound == "import"]:
+                    full = _follow(scoped[bound == "import"][head] + (f".{rest}" if rest else ""), class_ids, all_names)
                     if full in class_ids:
                         found.add(full)
             return found.pop() if len(found) == 1 else None
@@ -187,11 +198,12 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
                             cls = local.get(value.id)
                         if cls is None and isinstance(value, ast.Call):
                             callee = _dotted(value.func)
-                            if callee and f"{module}.{callee}" in class_ids:
+                            bound = binding(value, callee.split(".")[0]) if callee else "global"
+                            if callee and bound == "global" and f"{module}.{callee}" in class_ids:
                                 cls = f"{module}.{callee}"
-                            elif callee and callee.split(".")[0] in names:
+                            elif callee and bound != "local" and callee.split(".")[0] in scoped[bound == "import"]:
                                 head, _, rest = callee.partition(".")
-                                full = _follow(names[head] + (f".{rest}" if rest else ""), class_ids, all_names)
+                                full = _follow(scoped[bound == "import"][head] + (f".{rest}" if rest else ""), class_ids, all_names)
                                 cls = full if full in class_ids else None
                         if cls:
                             known.setdefault(target.attr, cls)
@@ -232,10 +244,11 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
             if head in local:
                 return method(local[head], parts[1]) if len(parts) == 2 else ("unresolved", text)
             here = f"{module}.{dotted}"
-            if here in functions or here in class_ids:
+            bound = binding(func, head)
+            if bound == "global" and (here in functions or here in class_ids):
                 return "internal", here
-            if head in names:
-                full = _follow(names[head] + ("." + ".".join(parts[1:]) if len(parts) > 1 else ""), known, all_names)
+            if bound != "local" and head in scoped[bound == "import"]:
+                full = _follow(scoped[bound == "import"][head] + ("." + ".".join(parts[1:]) if len(parts) > 1 else ""), known, all_names)
                 if full in functions or full in class_ids:
                     return "internal", full
                 if _longest_module(full, modules) is None:

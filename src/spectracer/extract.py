@@ -18,6 +18,7 @@ from __future__ import annotations
 import ast
 import builtins
 import json
+import symtable
 import sys
 from pathlib import Path
 
@@ -32,10 +33,12 @@ def _module_name(root: Path, path: Path) -> str:
     return ".".join(parts)
 
 
-def _imports(tree: ast.Module, module: str, is_package: bool) -> dict[str, str]:
-    """Map each imported local name to the dotted name it stands for."""
+def _imports(tree: ast.Module, module: str, is_package: bool, wanted=lambda node: True) -> dict[str, str]:
+    """Map each imported local name to the dotted name it stands for. wanted: which import statements count."""
     names: dict[str, str] = {}
     for node in ast.walk(tree):
+        if not wanted(node):
+            continue
         if isinstance(node, ast.Import):
             for alias in node.names:
                 names[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
@@ -81,6 +84,93 @@ def _annotation_names(node: ast.expr | None) -> list[str]:
     return [n for n in found if not any(d != n and d.startswith(n + ".") or d.endswith("." + n) for d in dotted)] or found
 
 
+class _Scopes:
+    """Where each name in a module is bound, by Python's own scope analysis (symtable).
+
+    The syntax tree is walked alongside the symbol tables, so that every node knows the
+    scopes it sits in. Only function scopes hide a module-level name here: a name bound
+    in a class body is still looked up at module level, as before.
+
+    A comprehension is handled here and not through its symbol table, because Python 3.12
+    compiles comprehensions into the function around them and then gives them no table.
+    Its scope binds exactly the names its "for" clauses assign, so those are read from the tree."""
+
+    _COMPREHENSIONS = ("listcomp", "setcomp", "dictcomp", "genexpr")
+
+    def __init__(self, source: str, tree: ast.Module, filename: str) -> None:
+        self._chains: dict[int, tuple] = {}
+        self._taken: set[int] = set()
+        self._visit(tree, (symtable.symtable(source, filename, "exec"),))
+
+    def _table(self, parent, kind: str, name: str, node: ast.AST):
+        """The symbol table of the scope that node opens: same kind, name and line, and for a
+        lambda the same parameters (two lambdas can share a line)."""
+        params = tuple(a.arg for a in ast.walk(node.args) if isinstance(a, ast.arg)) if isinstance(node, ast.Lambda) else None
+        todo = list(next(t for t in reversed(parent) if not isinstance(t, frozenset)).get_children())
+        while todo:
+            table = todo.pop(0)
+            if table.get_type() == kind:
+                if (table.get_name() == name and table.get_lineno() == node.lineno and table.get_id() not in self._taken
+                        and (params is None or sorted(table.get_parameters()) == sorted(params))):
+                    self._taken.add(table.get_id())
+                    return table
+            if table.get_type() not in ("function", "class") or table.get_name() in self._COMPREHENSIONS:
+                todo += table.get_children()      # scopes for type parameters and comprehensions wrap the real one
+        raise RuntimeError(f"no symbol table for {name!r} at line {node.lineno}")
+
+    def _visit(self, node: ast.AST, chain: tuple) -> None:
+        self._chains[id(node)] = chain
+        children = list(ast.iter_child_nodes(node))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            kind, name, inside = ("class" if isinstance(node, ast.ClassDef) else "function"), node.name, node.body
+        elif isinstance(node, ast.Lambda):
+            kind, name, inside = "function", "lambda", [node.body]
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            first = node.generators[0]         # its iterable belongs to the scope around the comprehension
+            inside = [c for c in children if c is not first] + [first.target] + first.ifs
+            bound = frozenset(n.id for g in node.generators for n in ast.walk(g.target)
+                              if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+            for child in inside:
+                self._visit(child, chain + (bound,))
+            self._visit(first.iter, chain)
+            return
+        else:
+            for child in children:
+                self._visit(child, chain)
+            return
+        inner = chain + (self._table(chain, kind, name, node),)
+        within = {id(c) for c in inside}
+        for child in children:
+            self._visit(child, inner if id(child) in within else chain)
+
+    def in_function(self, node: ast.AST) -> bool:
+        return any(isinstance(t, frozenset) or t.get_type() == "function" for t in self._chains.get(id(node), ())[1:])
+
+    def binding(self, node: ast.AST | None, name: str) -> str:
+        """What a name written at node refers to: "global" (module level or a builtin), "local"
+        (a variable of an enclosing function) or "import" (local, and bound there by an import)."""
+        chain = self._chains.get(id(node), ())
+        for depth in range(len(chain) - 1, 0, -1):
+            table = chain[depth]
+            if isinstance(table, frozenset):        # a comprehension: the names its "for" clauses bind
+                if name in table:
+                    return "local"
+                continue
+            is_class = table.get_type() == "class"
+            if is_class and depth != len(chain) - 1:
+                continue                # a class body is not visible from the functions inside it
+            try:
+                symbol = table.lookup(name)
+            except KeyError:
+                continue                # not in the table (a quoted annotation): look further out
+            if symbol.is_free():
+                continue                # bound in a function further out
+            if is_class or symbol.is_global():
+                return "global"
+            return "import" if symbol.is_imported() else "local"
+        return "global"
+
+
 def _follow(full: str, known, all_imports: dict[str, dict[str, str]]) -> str:
     """Follow re-exports. "pkg.Name", where pkg/__init__.py itself has "from .core import Name",
     becomes "pkg.core.Name". Stops when the name is known, or when there is nothing to follow."""
@@ -118,9 +208,12 @@ def extract(root: str | Path) -> dict:
     files = sorted(p for p in root.rglob("*.py"))
     parsed = []
     classes: dict[str, dict] = {}
+    scopes: dict[str, _Scopes] = {}
     for path in files:
         module = _module_name(root, path)
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text, filename=str(path))
+        scopes[module] = _Scopes(text, tree, str(path))
         rel = path.relative_to(root.parent).as_posix()
         parsed.append((module, path.name == "__init__.py", tree, rel))
         for cid, node in _class_nodes(tree, module):
@@ -130,7 +223,11 @@ def extract(root: str | Path) -> dict:
     all_imports = {module: _imports(tree, module, is_package) for module, is_package, tree, _ in parsed}
 
     for module, is_package, tree, rel in parsed:
-        imports = all_imports[module]
+        # An import made inside a function binds the name in that function only, so the two kinds are
+        # kept apart: True holds the imports made inside functions, False the module's own.
+        in_function = scopes[module].in_function
+        imports = {True: _imports(tree, module, is_package, in_function),
+                   False: _imports(tree, module, is_package, lambda n: not in_function(n))}
         # names bound at module level that are not classes (functions, type variables, constants)
         local_names = set()
         todo = list(tree.body)
@@ -145,12 +242,16 @@ def extract(root: str | Path) -> dict:
                 targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
                 local_names |= {t.id for t in targets if isinstance(t, ast.Name)}
 
-        def resolve(name: str) -> tuple[str, str]:
+        def resolve(name: str, at: ast.AST | None = None) -> tuple[str, str]:
+            """at: the node where the name is written; its scope decides what the name is bound to."""
             head, _, rest = name.partition(".")
-            if f"{module}.{name}" in classes:
+            bound = scopes[module].binding(at, head)
+            if bound == "local":         # a variable of a function, whatever class shares its name
+                return "unknown", name
+            if bound == "global" and f"{module}.{name}" in classes:
                 return "internal", f"{module}.{name}"
-            if head in imports:
-                full = _follow(imports[head] + (f".{rest}" if rest else ""), classes, all_imports)
+            if head in imports[bound == "import"]:
+                full = _follow(imports[bound == "import"][head] + (f".{rest}" if rest else ""), classes, all_imports)
                 return ("internal" if full in classes else "external"), full
             if head in _BUILTINS:
                 return "builtin", name
@@ -181,7 +282,7 @@ def extract(root: str | Path) -> dict:
                     annotations.append(sub.annotation)
                 for ann in annotations:
                     for name in _annotation_names(ann):
-                        kind, full = resolve(name)
+                        kind, full = resolve(name, ann)
                         if kind == "internal" and full != cid and full not in seen:
                             seen.add(full)
                             uses.append({"from": cid, "to": full, "via": "annotation", "file": rel, "line": ann.lineno})
@@ -196,7 +297,7 @@ def extract(root: str | Path) -> dict:
                     name = _dotted(sub)
                     if name is None:
                         continue
-                    kind, full = resolve(name)
+                    kind, full = resolve(name, sub)
                     if kind != "internal":
                         continue
                     inner = sub          # in Outer.Inner the "Outer" in front is not a use of Outer
