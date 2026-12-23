@@ -1,0 +1,15 @@
+---
+title: Motor.state
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/values/.
+    [*] --> STOPPED
+    STOPPED --> STARTING : start
+    STARTING --> RUNNING : ready
+    STARTING --> STOPPED : stop
+    RUNNING --> STOPPED : stop
+    STOPPED --> FAULT : trip
+    STARTING --> FAULT : trip
+    RUNNING --> FAULT : trip
+    FAULT --> FAULT : trip
+    FAULT --> STOPPED : reset

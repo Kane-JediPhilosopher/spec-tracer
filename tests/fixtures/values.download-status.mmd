@@ -1,0 +1,10 @@
+---
+title: Download.status
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/values/.
+    [*] --> idle
+    idle --> running : start
+    running --> done : finish
+    running --> failed : finish
+    failed --> idle : retry

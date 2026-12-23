@@ -1,0 +1,11 @@
+---
+title: Fan.speed
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/values/.
+    [*] --> OFF
+    OFF --> LOW : up
+    LOW --> HIGH : up
+    OFF --> OFF : off
+    LOW --> OFF : off
+    HIGH --> OFF : off

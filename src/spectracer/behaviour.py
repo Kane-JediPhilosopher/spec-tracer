@@ -1,9 +1,9 @@
 """Behaviour facts read from code. Deterministic and standard-library only.
 
 effects(root)         per method: which fields of self it reads and writes
-state_machines(root)  for each field that holds members of an Enum: the states, the
-                      initial state, and every transition the code allows, each
-                      with the method that makes it
+state_machines(root)  for each field that holds one of a named set of values: the
+                      states, the initial state, and every transition the code
+                      allows, each with the method that makes it
 slice_field(...)      the lines of a class that can affect one field
 
 How transitions are found. Each method is treated as a function from the state
@@ -16,16 +16,43 @@ can include transitions that never happen, but should not miss one, provided
 the field is only written in the ways listed below.
 
 What is reported under "unknown" instead of being guessed:
-  a write whose value is not a plain Enum member; a write through setattr; a
-  write inside a nested function; a write to the same field name on another
+  a write whose value is not a plain Enum member; a write through setattr (under
+  the "enum" switch only in a method that also writes the field directly or
+  calls one that does, as before Run 18); a write inside a nested function; a write to the same field name on another
   object or in a subclass; an initial state that cannot be determined.
 Not seen at all: writes through aliases of self, and methods added at run time.
 A private helper (name starting with "_") that the class itself calls is
 analysed where it is called, not as an entry point of its own.
+
+What counts as a value of a state field (Run 18). The switch is the "values"
+argument of state_machines, or the environment variable SPECTRACER_STATE_VALUES:
+  "enum"   only "Enum.MEMBER", exactly as before Run 18;
+  "named"  (the default) also:
+    - a module-level name bound once to an Enum member (OPEN = State.OPEN); the
+      state is the Enum member, under the member's name;
+    - a constant: an upper-case name bound once, at module level or in a class
+      body, to a string or integer literal, written as NAME, module.NAME,
+      Class.NAME or self.NAME; the state is named after the constant;
+    - a string literal; the state is named by the string itself.
+  A field with no Enum write becomes a state field only when the class writes at
+  least two different such values to it, all strings or all integers, and at
+  least one of those writes is in a method other than __init__. Its states are
+  the values the class writes to it or tests it against, in source order. Two
+  spellings of one run-time value (a constant and its literal, or two constants
+  with the same value) are one state. True, False, None and bare integers are
+  not values; a write of one of them, like any other write that is not in the
+  set, is listed under "unknown" (kind "write"), never dropped.
+  A string that is not a plain word ([A-Za-z_][A-Za-z0-9_]*) is kept as the
+  state's name unchanged and listed in the machine's "values" entry under
+  "not_plain_words"; a Mermaid diagram cannot draw such a state, so it shows up
+  as not drawn. A name that would collide with another state or with the start
+  marker is replaced by the constant's dotted name or the quoted string.
 """
 from __future__ import annotations
 
 import ast
+import os
+import re
 from pathlib import Path
 
 from .extract import _class_nodes, _dotted, _follow, _imports, _module_name, extract
@@ -35,6 +62,8 @@ _ENUM_BASES = {"Enum", "IntEnum", "StrEnum", "Flag", "IntFlag"}
 _LOOPS = (ast.For, ast.AsyncFor, ast.While)
 _UNSET = "<unset>"
 START = "[*]"
+_VALUE_MODES = ("enum", "named")
+_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 def _self_attr(node: ast.AST) -> str | None:
@@ -111,8 +140,21 @@ def effects(root: str | Path) -> dict:
     return out
 
 
-def _writers(methods: dict[str, ast.FunctionDef], field: str) -> set[str]:
+def _setattr_on_self(call: ast.AST, field: str) -> bool:
+    """setattr(self, "field", ...), or setattr(self, <a name that cannot be read>, ...)."""
+    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "setattr" and call.args
+            and isinstance(call.args[0], ast.Name) and call.args[0].id == "self"):
+        return False
+    named = call.args[1].value if len(call.args) > 1 and isinstance(call.args[1], ast.Constant) else None
+    return named is None or named == field
+
+
+def _writers(methods: dict[str, ast.FunctionDef], field: str, setattr_too: bool = False) -> set[str]:
+    """setattr_too (Run 18, off under the "enum" switch): a method whose only write is a setattr on
+    self also counts, so that this write is listed under "unknown" and not passed over."""
     direct = {name for name, func in methods.items() if any(_self_attr(t) == field for t, _, _ in _stores(func))}
+    if setattr_too:
+        direct |= {name for name, func in methods.items() if any(_setattr_on_self(c, field) for c in ast.walk(func))}
     calls = {name: {c.func.attr for c in ast.walk(func) if isinstance(c, ast.Call) and _self_attr(c.func) in methods}
              for name, func in methods.items()}
     writers = set(direct)
@@ -126,7 +168,96 @@ def _writers(methods: dict[str, ast.FunctionDef], field: str) -> set[str]:
     return writers
 
 
-def state_machines(root: str | Path) -> list[dict]:
+def _value_mode(values: str | None) -> str:
+    chosen = values if values is not None else (os.environ.get("SPECTRACER_STATE_VALUES") or "named")
+    if chosen not in _VALUE_MODES:
+        raise ValueError(f"state values must be one of {_VALUE_MODES}, not {chosen!r}")
+    return chosen
+
+
+def _literal(expr: ast.expr | None) -> tuple[str, object] | None:
+    """("str", text) or ("int", number) for a string or integer literal. True and False are not integers here."""
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub) and isinstance(expr.operand, ast.Constant) \
+            and type(expr.operand.value) is int:
+        return "int", -expr.operand.value
+    if isinstance(expr, ast.Constant) and type(expr.value) in (str, int):
+        return ("str" if type(expr.value) is str else "int"), expr.value
+    return None
+
+
+def _scope_bindings(body: list[ast.stmt]) -> dict[str, int]:
+    """How many times each name is bound in one scope (a module, class body or function body),
+    not counting what happens inside the functions and classes defined there."""
+    counts: dict[str, int] = {}
+
+    def add(name: str) -> None:
+        counts[name] = counts.get(name, 0) + 1
+
+    todo: list[ast.AST] = list(body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (*_FUNC, ast.ClassDef)):
+            add(node.name)
+            continue
+        if isinstance(node, ast.Lambda):
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            add(node.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            add(node.rest)
+        todo += list(ast.iter_child_nodes(node))
+    return counts
+
+
+def _name_bindings(body: list[ast.stmt]):
+    """(name, value) for each direct statement "NAME = value", "NAME: T = value" or "A, B = x, y"."""
+    for stmt in body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, value = stmt.targets[0], stmt.value
+            if isinstance(target, ast.Name):
+                yield target.id, value
+            elif isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple) and len(target.elts) == len(value.elts) \
+                    and all(isinstance(t, ast.Name) for t in target.elts):
+                for t, v in zip(target.elts, value.elts):
+                    yield t.id, v
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+            yield stmt.target.id, stmt.value
+
+
+def _shadowed(node: ast.AST) -> set[int]:
+    """ids of the Name nodes under node that refer to a local of a function, not to a module-level name."""
+    out: set[int] = set()
+    for func in ast.walk(node):
+        if not isinstance(func, (*_FUNC, ast.Lambda)):
+            continue
+        args = func.args
+        local = {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs} | {a.arg for a in (args.vararg, args.kwarg) if a}
+        if not isinstance(func, ast.Lambda):
+            local |= set(_scope_bindings(func.body))
+        for sub in ast.walk(func):
+            if isinstance(sub, ast.Name) and sub.id in local:
+                out.add(id(sub))
+    return out
+
+
+def _head_name(expr: ast.expr) -> ast.expr:
+    while isinstance(expr, ast.Attribute):
+        expr = expr.value
+    return expr
+
+
+def state_machines(root: str | Path, values: str | None = None) -> list[dict]:
+    """values: "enum" for Enum members only (the behaviour before Run 18), "named" to accept
+    constants, string literals and aliases of Enum members as well. None: read
+    SPECTRACER_STATE_VALUES, and use "named" when it is not set."""
+    wide = _value_mode(values) == "named"
     facts, files = _load(root)
     class_ids = {c["id"] for c in facts["classes"]}
     enum_ids = {e["from"] for e in facts["inherits"] if e["to"].split(".")[-1] in _ENUM_BASES}
@@ -152,47 +283,165 @@ def state_machines(root: str | Path) -> list[dict]:
         return False
 
     all_imports = {g["module"]: g["imports"] for g in files}
+
+    def enum_member(expr: ast.expr | None, f) -> tuple[str, str] | None:
+        """(enum class id, member name) when expr is written as Enum.MEMBER."""
+        name = _dotted(expr) if expr is not None else None
+        if not name or "." not in name:
+            return None
+        owner, _, member = name.rpartition(".")
+        head, _, rest = owner.partition(".")
+        candidates = [f"{f['module']}.{owner}"]
+        if head in f["imports"]:
+            candidates.append(_follow(f["imports"][head] + (f".{rest}" if rest else ""), members, all_imports))
+        for candidate in candidates:
+            if candidate in members and member in members[candidate]:
+                return candidate, member
+        return None
+
+    def ancestors(cid: str) -> list[str]:
+        out, todo = [], list(parents.get(cid, []))
+        while todo:
+            current = todo.pop(0)
+            if current not in out:
+                out.append(current)
+                todo += parents.get(current, [])
+        return out
+
+    # Named values other than "Enum.MEMBER". All three tables stay empty when the switch says "enum".
+    consts: dict[str, tuple] = {}                         # "pkg.mod.NAME" -> ("val", (kind, value)) or ("enum", enum id, member)
+    class_consts: dict[str, dict[str, tuple]] = {}        # class id -> NAME -> (kind, value)
+    class_bound: dict[str, dict[str, int]] = {}           # class id -> names bound in the class body
+    if wide:
+        stored_attrs = {sub.attr for g in files for sub in ast.walk(g["tree"])
+                        if isinstance(sub, ast.Attribute) and isinstance(sub.ctx, (ast.Store, ast.Del))}
+        for g in files:
+            for sub in ast.walk(g["tree"]):               # setattr(x, "NAME", ...) rebinds NAME as well
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id in ("setattr", "delattr") \
+                        and len(sub.args) > 1 and isinstance(sub.args[1], ast.Constant) and isinstance(sub.args[1].value, str):
+                    stored_attrs.add(sub.args[1].value)
+        for g in files:
+            counts = _scope_bindings(g["tree"].body)
+            rebound = {n for sub in ast.walk(g["tree"]) if isinstance(sub, ast.Global) for n in sub.names}
+            for name, value in _name_bindings(g["tree"].body):
+                if counts.get(name) != 1 or name in rebound or name in stored_attrs:
+                    continue                              # not bound exactly once: its value cannot be read off the code
+                literal, alias = _literal(value), enum_member(value, g)
+                if literal and name.isupper():
+                    consts[f"{g['module']}.{name}"] = ("val", literal)
+                elif alias:
+                    consts[f"{g['module']}.{name}"] = ("enum", *alias)
+        for g, cid, node in _classes(files):
+            class_bound[cid] = _scope_bindings(node.body)
+            if cid in enum_ids:
+                continue
+            for name, value in _name_bindings(node.body):
+                literal = _literal(value)
+                if literal and name.isupper() and class_bound[cid].get(name) == 1 and name not in stored_attrs:
+                    class_consts.setdefault(cid, {})[name] = literal
+        for cid, bound in class_bound.items():            # a subclass that rebinds NAME makes self.NAME unreadable
+            for ancestor in ancestors(cid):
+                for name in bound:
+                    class_consts.get(ancestor, {}).pop(name, None)
+
     machines = []
     for f, cid, node in _classes(files):
         if cid in enum_ids:
             continue
 
         def member_of(expr: ast.expr | None, f=f) -> tuple[str, str] | None:
-            """(enum class id, member name) when expr is written as Enum.MEMBER."""
-            name = _dotted(expr) if expr is not None else None
-            if not name or "." not in name:
+            return enum_member(expr, f)
+
+        shadowed = _shadowed(node) if wide else set()
+
+        def class_const(owner_id: str, name: str) -> tuple | None:
+            for candidate in [owner_id] + ancestors(owner_id):
+                if name in class_consts.get(candidate, {}):
+                    return "val", class_consts[candidate][name], f"{candidate}.{name}"
+            return None
+
+        def named_value(expr: ast.expr | None, in_class_body: bool = False, f=f, cid=cid, shadowed=shadowed) -> tuple | None:
+            """("enum", enum id, member) or ("val", (kind, value), constant id or None) for a value the
+            switch lets through; None for anything else. With the switch at "enum" this is member_of."""
+            hit = member_of(expr)
+            if hit:
+                return ("enum", *hit)
+            if not wide or expr is None:
                 return None
-            owner, _, member = name.rpartition(".")
-            head, _, rest = owner.partition(".")
-            candidates = [f"{f['module']}.{owner}"]
+            literal = _literal(expr)
+            if literal:
+                return ("val", literal, None) if literal[0] == "str" else None     # a bare integer is not a named value
+            name = _dotted(expr)
+            if not name:
+                return None
+            owner, _, last = name.rpartition(".")
+            if owner == "self":
+                return class_const(cid, last)
+            if id(_head_name(expr)) in shadowed:          # a parameter or local variable of the same name
+                return None
+            if not owner and in_class_body:               # a class body sees its own names before the module's
+                if last in class_consts.get(cid, {}):
+                    return "val", class_consts[cid][last], f"{cid}.{last}"
+                if last in class_bound.get(cid, {}):
+                    return None
+            head = name.partition(".")[0]
+            fulls = [f"{f['module']}.{name}"]
             if head in f["imports"]:
-                candidates.append(_follow(f["imports"][head] + (f".{rest}" if rest else ""), members, all_imports))
-            for candidate in candidates:
-                if candidate in members and member in members[candidate]:
-                    return candidate, member
+                fulls.append(f["imports"][head] + name[len(head):])
+            for full in fulls:
+                found = _follow(full, consts, all_imports)
+                if found in consts:
+                    return (*consts[found], found) if consts[found][0] == "val" else consts[found]
+                if "." in full:
+                    owner_id = _follow(full.rpartition(".")[0], class_ids, all_imports)
+                    hit = class_const(owner_id, last) if owner_id in class_ids else None
+                    if hit:
+                        return hit
             return None
 
         methods = _methods(node)
         by_field: dict[str, set[str]] = {}
-        for func in methods.values():            # this class's own methods, not those of a class defined inside it
+        by_value: dict[str, list[tuple]] = {}    # field -> (kind, value, method or None) for each write of a named value that is not an Enum member
+        for name, func in methods.items():       # this class's own methods, not those of a class defined inside it
             for target, value, _ in _stores(func):
                 attr = _self_attr(target)
-                hit = member_of(value)
-                if attr and hit:
-                    by_field.setdefault(attr, set()).add(hit[0])
+                hit = named_value(value)
+                if attr and hit and hit[0] == "enum":
+                    by_field.setdefault(attr, set()).add(hit[1])
+                elif attr and hit:
+                    by_value.setdefault(attr, []).append((*hit[1], name))
         defaults = {}
         for stmt in node.body:
             target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else getattr(stmt, "target", None) if isinstance(stmt, ast.AnnAssign) else None
-            hit = member_of(getattr(stmt, "value", None)) if isinstance(target, ast.Name) else None
-            if hit:
+            hit = named_value(getattr(stmt, "value", None), True) if isinstance(target, ast.Name) else None
+            if hit and hit[0] == "enum":
+                defaults[target.id] = hit[1:]
+                by_field.setdefault(target.id, set()).add(hit[1])
+            elif hit:
                 defaults[target.id] = hit
-                by_field.setdefault(target.id, set()).add(hit[0])
+                by_value.setdefault(target.id, []).append((*hit[1], None))
 
-        for field, enums in sorted(by_field.items()):
+        found: list[tuple[str, dict]] = []
+        for field, enums in by_field.items():
             if len(enums) != 1:
                 continue            # mixed enums in one field: not treated as a state field
             enum_id = next(iter(enums))
-            machine = _analyse(f, cid, node, methods, field, enum_id, members[enum_id], member_of, defaults.get(field))
+
+            def state_of(expr: ast.expr | None, enum_id=enum_id) -> str | None:
+                hit = named_value(expr)
+                return hit[2] if hit and hit[0] == "enum" and hit[1] == enum_id else None
+
+            default = defaults.get(field)        # a default that is not a member of this Enum counts as no default
+            found.append((field, _analyse(f, cid, node, methods, field, enum_id, members[enum_id], state_of,
+                                          default[1] if default and default[0] == enum_id else None, wide)))
+        for field, writes in by_value.items():
+            if field in by_field:
+                continue            # an Enum field: any other value written to it is listed there under "unknown"
+            if len({w[0] for w in writes}) != 1 or len({w[:2] for w in writes}) < 2 or all(w[2] in (None, "__init__") for w in writes):
+                continue            # strings mixed with integers, a single value, or nothing written after construction
+            found.append((field, _value_machine(f, cid, node, methods, field, writes[0][0], named_value, defaults.get(field))))
+
+        for field, machine in sorted(found, key=lambda pair: pair[0]):
             # writes to this field name from outside the class, or from a subclass
             for g, other_id, other in _classes(files):
                 if other_id != cid and not descends(other_id, cid):
@@ -223,21 +472,81 @@ def _exits(stmts: list[ast.stmt]) -> bool:
     return bool(stmts) and isinstance(stmts[-1], (ast.Raise, ast.Return, ast.Continue, ast.Break))
 
 
-def _analyse(f, cid, node, methods, field, enum_id, states, member_of, default) -> dict:
+def _value_machine(f, cid, node, methods, field, kind, named_value, default) -> dict:
+    """The state machine of a field that holds strings or integer constants, not Enum members.
+    Its states: every such value the class writes to the field or tests it against, in source order."""
+    seen: dict[tuple, dict] = {}                 # (kind, value) -> how the code spells it
+    tested = False
+
+    def add(expr: ast.expr | None, hit: tuple | None = None) -> bool:
+        hit = hit or named_value(expr)
+        if not hit or hit[0] != "val" or hit[1][0] != kind:
+            return False
+        entry = seen.setdefault(hit[1], {"value": hit[1][1], "constants": [], "literal": False})
+        if hit[2] is None:
+            entry["literal"] = True
+        elif hit[2] not in entry["constants"]:
+            entry["constants"].append(hit[2])
+        return True
+
+    if default:
+        add(None, default)
+    for func in methods.values():
+        places = []
+        for target, value, stmt in _stores(func):
+            if _self_attr(target) == field and value is not None:
+                places.append((stmt.lineno, stmt.col_offset, [value], False))
+        for sub in ast.walk(func):
+            if isinstance(sub, ast.Compare) and len(sub.ops) == 1:
+                left, op, right = sub.left, sub.ops[0], sub.comparators[0]
+                if _self_attr(right) == field and isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+                    left, right = right, left
+                if _self_attr(left) == field:
+                    if isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+                        places.append((sub.lineno, sub.col_offset, [right], True))
+                    elif isinstance(op, (ast.In, ast.NotIn)) and isinstance(right, (ast.Tuple, ast.List, ast.Set)):
+                        places.append((sub.lineno, sub.col_offset, list(right.elts), True))
+        for _, _, exprs, is_test in sorted(places, key=lambda p: p[:2]):
+            for expr in exprs:
+                if add(expr) and is_test:
+                    tested = True
+
+    names: dict[tuple, str] = {}
+    taken = {START, _UNSET, ""}
+    for key, entry in seen.items():
+        tries = [entry["constants"][0].rpartition(".")[2], entry["constants"][0]] if entry["constants"] else [key[1], repr(key[1])]
+        name = next((t for t in tries if t not in taken), None)
+        count = 1
+        while name is None:
+            count += 1
+            name = f"{tries[-1]}#{count}" if f"{tries[-1]}#{count}" not in taken else None
+        taken.add(name)
+        names[key] = name
+
+    def state_of(expr: ast.expr | None) -> str | None:
+        hit = named_value(expr)
+        return names.get(hit[1]) if hit and hit[0] == "val" else None
+
+    label = "string values" if kind == "str" else "integer constants"
+    machine = _analyse(f, cid, node, methods, field, label, list(names.values()), state_of,
+                       names[default[1]] if default else None, True)
+    machine["values"] = {"kind": kind, "tested_in_class": tested,
+                         "names": {names[key]: entry for key, entry in seen.items()},
+                         "not_plain_words": [n for n in names.values() if not _PLAIN.match(n)]}
+    return machine
+
+
+def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, wide=False) -> dict:
     ALL = frozenset(states)
     rel = f["rel"]
     transitions: dict[tuple[str, str, str], int] = {}
     unknown: list[dict] = []
-    writers = _writers(methods, field)
+    writers = _writers(methods, field, wide)
 
     def note(kind: str, method: str | None, stmt: ast.AST) -> None:
         entry = {"kind": kind, "method": method, "text": ast.unparse(stmt)[:100], "file": rel, "line": stmt.lineno}
         if entry not in unknown:
             unknown.append(entry)
-
-    def state_of(expr: ast.expr | None) -> str | None:
-        hit = member_of(expr)
-        return hit[1] if hit and hit[0] == enum_id else None
 
     def cond(test: ast.expr, cur: frozenset) -> tuple[frozenset, frozenset]:
         if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
@@ -396,7 +705,7 @@ def _analyse(f, cid, node, methods, field, enum_id, states, member_of, default) 
             continue
         run(func.body, ALL, _Ctx(name, True))
 
-    start = frozenset({default[1]}) if default else frozenset({_UNSET})
+    start = frozenset({default}) if default else frozenset({_UNSET})
     if "__init__" in methods:
         ctx = _Ctx("__init__", False)
         out = run(methods["__init__"].body, start, ctx)

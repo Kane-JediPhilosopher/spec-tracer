@@ -1,0 +1,10 @@
+---
+title: Signal.light
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/values/.
+    [*] --> RED
+    RED --> GREEN : advance
+    GREEN --> AMBER : advance
+    AMBER --> RED : advance
+    GREEN --> AMBER : fail

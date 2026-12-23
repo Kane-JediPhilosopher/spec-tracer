@@ -1,0 +1,12 @@
+---
+title: Account.status
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/values/.
+    [*] --> PENDING
+    PENDING --> ACTIVE : activate
+    SUSPENDED --> ACTIVE : activate
+    ACTIVE --> SUSPENDED : suspend
+    PENDING --> CLOSED : close
+    ACTIVE --> CLOSED : close
+    SUSPENDED --> CLOSED : close

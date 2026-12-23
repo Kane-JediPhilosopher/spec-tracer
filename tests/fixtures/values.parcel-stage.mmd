@@ -1,0 +1,13 @@
+---
+title: Parcel.stage
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/values/.
+    [*] --> packed
+    packed --> sent : send
+    sent --> arrived : arrive
+    sent --> LOST : lose
+    arrived --> LOST : lose
+    LOST --> sent : find
+    sent --> returned : give_back
+    arrived --> returned : give_back
