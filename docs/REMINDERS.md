@@ -1,6 +1,9 @@
 # REMINDERS — Spec Tracer
 
 ## Focus next session (newest first)
+- 2026-12-23: Run 8 built (134 tests pass) but its cost table is not done; Runs 9, 10 and the state survey were cut off by a restart and need re-running, one at a time to limit memory use. Repo published on the user's GitHub account. Do not edit LICENSE.
+- 2026-12-23: user agreed to measure first (Option A). Order: two held-out repos; missed-link measurement on one small repo; survey of how real code holds state. Not started yet.
+- 2026-12-22 (user logged off, continuing 2026-12-23): second commit made (905f2f6). For the user to decide: Claude's suggestion to measure before building more (two more held-out repos; a missed-link measurement on one small repo; a look at how real code holds state before extending the Enum-only state check), ahead of the harness and spec sheet. Provisional until accepted; otherwise the queue in PLAN stands.
 - 2026-12-22: Runs 6 and 7 recorded. Queue item 1 done. Next: the state check on real code with an Enum state field (queue item 2), and a fourth repo as the new held-out one. Work after commit b1c981e is uncommitted.
 - 2026-12-22: all open questions answered; fixes done. Next is the queue in PLAN, starting with a third real repo as the first "held out" one (run once, no fixes before recording).
 - 2026-12-22: waiting on the user: accept or change the Q16 default; pick from the handoff's optional practices (Q10); go-ahead on the four fixes. Then the queue in PLAN.

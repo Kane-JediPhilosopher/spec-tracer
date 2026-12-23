@@ -12,6 +12,58 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-23 — Run 10: seeded changes to code, to measure the two silent errors
+
+**Change under test:** none (the tool as it stands after Run 8). Measures what Runs 3 to 7 could not: links the tool fails to report, and false arrows it lets pass. Baseline: none.
+
+**Bar (written 2026-12-23, before any of it is run):**
+- Start from a development repo whose diagram conforms (itsdangerous, corrected diagram). Work on a copy of the code; the fetched original is not changed.
+- Added links: at least 8 changes to the code, each adding a real dependency between two drawn classes in a different way (for example: a new annotation, a constructor call, a call on an untyped parameter, an import under another name, a string-based lookup, a link through a helper function). Each change is written down before the tool is run on it. Expected result per change: the missing link is reported, or, where the code gives no static evidence, the class shows up under "unknown" or "cannot confirm". A change that passes with no trace is a silent miss.
+- Removed links: at least 6 changes, each removing the code behind one drawn arrow so the arrow becomes false. Expected: the arrow is reported "not found" or "cannot confirm". An arrow still reported as confirmed is a false claim passing.
+- Reported: per change, the outcome; totals of caught, surfaced as unknown or cannot confirm, and silent. No target is set. Any silent result is recorded as a failure with its cause, and nothing in `src/` or `lean/` is changed before the results are recorded.
+
+**Settings:** as Run 8.
+
+---
+
+## 2026-12-23 — Run 9: two more held-out repos, tool unchanged after Run 8
+
+**Change under test:** none. Baseline: Run 6 (tinydb: module diagram clean; class diagram 1 true finding, 2 checker errors).
+
+**Bar (written 2026-12-23, before the repos are chosen):**
+- Two small Python repos (about 1,000 to 10,000 lines of package code), permissive licence, each pinned to a commit and its licence recorded before use. One of them should publish its own class or state diagram if such a repo can be found; that diagram is then transcribed to Mermaid by hand and the transcription is noted as a caveat.
+- For each repo a class diagram and a module diagram are saved before the tool is run on that repo. The drawer is a separate agent that did not write the checker's original code; it may read the package freely.
+- One run per diagram. Every "not found" and every reported omission is read against the code and classed as true or a checker error. "Cannot confirm" results are counted and a sample is read.
+- Reported per diagram: drawn links, confirmed, not found (true / checker error), cannot confirm, omissions (true / checker error), and checker errors as a share of drawn links.
+- No change to `src/` or `lean/` between the end of Run 8 and the recording of these results. No target is set; zero checker errors on class diagrams would be a first.
+
+**Settings:** as Run 8.
+
+---
+
+## 2026-12-23 — Run 8: three outcomes for a drawn arrow
+
+**Change under test:** one change. A drawn arrow that has no matching fact is no longer always an error. Outcomes: confirmed (a matching fact exists); not found (no fact, and the element it starts from was read completely); cannot confirm (no fact, but the element it starts from has names or calls the extractor could not resolve, so the link could be hiding there). "Cannot confirm" is listed and labelled unverified, and does not by itself make the diagram fail. Baseline: commit 905f2f6, where every such arrow is an error.
+
+**Bar (written 2026-12-23, before the change):**
+- New fixture: an arrow with no fact from a fully read class is "not found" and the diagram does not conform; an arrow with no fact from a class that has an unresolved name or call is "cannot confirm", is listed apart from errors, and the diagram can still conform; an arrow with a fact is confirmed. An invented class is still "not found". Omissions behave as before.
+- The split is decided in Lean, not in Python: the Lean definition of conformance and the theorem that the checker matches it are updated, with no `sorry`, depending only on Lean's standard axioms. The state-diagram theorem still holds, with whatever extra condition it now needs stated plainly.
+- The report shows the three outcomes and labels "cannot confirm" arrows unverified. No arrow that lacks a matching fact is ever shown as checked.
+- Cost, measured and reported, no target: of the false arrows planted in the existing tests (fixtures and the three real repos), how many are still "not found" and how many move to "cannot confirm", by kind of arrow (inheritance, uses, import, transition). None may become "confirmed".
+- Every existing test that has to change is listed with the reason. No test is deleted to make the suite pass.
+
+**Settings:** Python 3.12.3, lark 1.3.1, Lean 4.37.1, WSL2; starting point commit 905f2f6.
+
+**Results (2026-12-23; partial. The background job was cut off when the user restarted the machine; what follows is what Claude verified afterwards on the files it left):**
+- Lean builds with no `sorry` and no added axiom. `Conforms` now takes the list of uncertain start elements, and `check_clean_iff` still holds for it. All theorems depend only on propext, Classical.choice and Quot.sound (`lean/Axioms.lean` prints this).
+- State-diagram theorems still compile, with an extra condition stated: "every run in the diagram is a run in the code" (and so `same_runs`) now holds only when no transition was left as cannot confirm. These two theorems used no axioms before and now use the standard three.
+- 134 tests pass (about 150 s); 39 are new (`tests/test_outcomes.py`, fixture `tests/fixtures/outcomes/`). Claude has run them but not yet read each one against the bar.
+- Existing tests changed, 3, none deleted: (1) cachetools, a planted false "uses" arrow from FIFOCache is now cannot confirm, not an error; (2) tinydb, "TinyDB inherits Table", the one true finding of Run 6, is now cannot confirm and that diagram now conforms; (3) re-export fixture, a false inheritance arrow from a class with an unresolved base is now cannot confirm (a new assertion keeps the error case for a fully read class).
+- **Not done:** the cost table the bar asks for (planted false arrows by kind: still not found / moved to cannot confirm). The script for it was half written. Two moves are already known from the changed tests above, one of them a true finding. No case of a false arrow shown as confirmed was seen in the tests.
+- Runs 9 and 10 were not started. The survey of how code holds state was cut off after downloading projects; no numbers yet.
+
+---
+
 ## 2026-12-22 — Run 7: follow re-exports; list dynamic bases under "unknown"
 
 **Change under test:** one change, the two faults Run 6 found in name resolution. (1) A name imported from a package whose `__init__` itself imports it from elsewhere is followed to where it is defined. (2) A base class that is a module-level variable, not a class, is listed under "unknown". Baseline: Run 6.

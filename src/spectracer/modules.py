@@ -9,6 +9,8 @@ Facts produced:
   calls             function -> function or class, where the target could be resolved
   unresolved_calls  call sites whose target could not be resolved (kept, never dropped)
   call_sites        how many call sites fell into each group
+  dynamic_imports   calls to importlib.import_module or __import__, by module: what such a
+                    call imports is not known here, so the module's imports may be incomplete
 
 A call is resolved only when the code names its target plainly: a function or
 class by name, a method on self, or a method on a parameter or attribute whose
@@ -26,6 +28,7 @@ from .extract import _annotation_names, _class_nodes, _dotted, _follow, _imports
 _BUILTINS = set(dir(builtins))
 _FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
 _LITERALS = (ast.Constant, ast.JoinedStr, ast.List, ast.Dict, ast.Set, ast.Tuple, ast.ListComp, ast.DictComp, ast.SetComp)
+_DYNAMIC_IMPORTS = {"importlib.import_module", "__import__", "builtins.__import__"}
 
 
 def _longest_module(dotted: str, modules: dict) -> str | None:
@@ -52,9 +55,10 @@ def _direct(annotation: ast.expr | None) -> ast.expr | None:
     return annotation if isinstance(annotation, (ast.Name, ast.Attribute)) else None
 
 
-def extract_modules(root: str | Path) -> dict:
+def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
+    """class_facts: the result of extract(root), when the caller already has it."""
     root = Path(root).resolve()
-    class_facts = extract(root)
+    class_facts = class_facts or extract(root)
     class_ids = {c["id"] for c in class_facts["classes"]}
     bases: dict[str, list[str]] = {}
     for e in class_facts["inherits"]:
@@ -101,7 +105,7 @@ def extract_modules(root: str | Path) -> dict:
 
     all_names = {module: _imports(tree, module, is_package) for module, is_package, tree, _ in parsed}
     known = set(functions) | class_ids
-    imports, external, calls, unresolved = {}, {}, {}, []
+    imports, external, calls, unresolved, dynamic = {}, {}, {}, [], []
     sites = {"internal": 0, "external": 0, "builtin": 0, "unresolved": 0}
 
     for module, is_package, tree, rel in parsed:
@@ -130,6 +134,15 @@ def extract_modules(root: str | Path) -> dict:
                     full = f"{base}.{alias.name}" if base else alias.name
                     names[alias.asname or alias.name] = full
                     add_import(full, node.lineno)
+
+        # anywhere in the module, including module level: a call that imports by a computed name
+        for node in ast.walk(tree):
+            callee = _dotted(node.func) if isinstance(node, ast.Call) else None
+            if callee:
+                head, _, rest = callee.partition(".")
+                full = names[head] + (f".{rest}" if rest else "") if head in names else callee
+                if full in _DYNAMIC_IMPORTS:
+                    dynamic.append({"from": module, "text": ast.unparse(node)[:80], "file": rel, "line": node.lineno})
 
         def class_of(annotation: ast.expr | None) -> str | None:
             """The class in the package that an annotation names directly (X, "X", Optional[X], X | None)."""
@@ -262,4 +275,5 @@ def extract_modules(root: str | Path) -> dict:
         "calls": sorted(calls.values(), key=order),
         "unresolved_calls": sorted(unresolved, key=order),
         "call_sites": sites,
+        "dynamic_imports": sorted(dynamic, key=order),
     }

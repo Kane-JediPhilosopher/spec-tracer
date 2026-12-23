@@ -1,4 +1,9 @@
-"""Render a check result as a Markdown report for a person to review."""
+"""Render a check result as a Markdown report for a person to review.
+
+A drawn arrow is shown in one of three ways: confirmed (counted, a matching fact exists),
+not found (an error, under "In the diagram, not in the code"), or could not be confirmed
+(under its own heading, labelled unverified). An arrow with no matching fact is never
+presented as checked."""
 from __future__ import annotations
 
 import sys
@@ -23,17 +28,29 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
     things = _THINGS[result["kind"]]
     lines = [f"# Spec Tracer report: {title}", ""]
     verdict = "conforms" if result["conforms"] else "does not conform"
+    counts = result["outcomes"]
+    unconfirmed = counts["cannot_confirm"]
+    arrows = lambda n: f"{n} drawn arrow{'' if n == 1 else 's'}"
+    label = ("**Label: statically checked.** Each drawn element was compared with facts read from the code by a "
+             "deterministic extractor. Nothing here is proved about how the code runs. Arrow labels are not checked.")
+    if result["kind"] == "state":
+        label = ("**Label: statically checked.** Each drawn state and transition was compared with the transitions a "
+                 "deterministic analysis found the methods can make. That analysis may allow a transition that never "
+                 "happens; it is not a proof about how the code runs. Free-text labels are not checked.")
+    if unconfirmed:
+        label += (f" This label does not cover the arrows listed under \"Could not be confirmed\" ({unconfirmed} here): "
+                  "no matching fact was found for them, and they are unverified.")
     lines += [
-        f"**Verdict:** the diagram **{verdict}** to the code (decided by the Lean checker).",
+        f"**Verdict:** the diagram **{verdict}** to the code (decided by the Lean checker). "
+        f"{arrows(unconfirmed)} could not be confirmed{' and ' + ('is' if unconfirmed == 1 else 'are') + ' unverified' if unconfirmed else ''}.",
         "",
-        "**Label: statically checked.** Each drawn element was compared with facts read from the code by a "
-        "deterministic extractor. Nothing here is proved about how the code runs. Arrow labels are not checked.",
+        f"**Drawn arrows:** {counts['confirmed']} confirmed, {counts['not_found']} not found, "
+        f"{unconfirmed} could not be confirmed (unverified).",
+        "",
+        label,
         "",
     ]
     if result["kind"] == "state":
-        lines[4] = ("**Label: statically checked.** Each drawn state and transition was compared with the transitions a "
-                    "deterministic analysis found the methods can make. That analysis may allow a transition that never "
-                    "happens; it is not a proof about how the code runs. Free-text labels are not checked.")
         s = result["subject"]
         lines += [f"**Subject:** field `{s['field']}` of `{s['class']}`, whose values come from `{s['enum']}`.", ""]
     lines += ["## Diagram", "", "~~~mermaid", diagram_text.strip(), "~~~", ""]
@@ -48,6 +65,19 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
     wrong = [f"- {_ONE[kind] if kind in _ONE else 'link'}: {item if isinstance(item, str) else _edge(kind, item)}"
              for kind, items in result["hallucinations"].items() for item in items]
     lines += wrong or ["None."]
+    lines.append("")
+
+    lines += ["## Could not be confirmed (unverified)", "",
+              "No matching fact was found for these arrows, but the element each one starts from has something the "
+              "extractor could not resolve, so the link could be hiding there. They are not counted as errors and "
+              "they are not checked.", ""]
+    unsure = []
+    for kind, items in result["cannot_confirm"].items():
+        for item in items:
+            why = result["cannot_confirm_because"][kind].get(item[0], [])
+            more = f", and {len(why) - 1} more" if len(why) > 1 else ""
+            unsure.append(f"- link: {_edge(kind, item)} — unverified" + (f"; it could be hiding at: {why[0]}{more}" if why else ""))
+    lines += unsure or ["None."]
     lines.append("")
 
     lines += ["## In the code, not in the diagram", "", "Only links between drawn elements are listed."] if result["omissions"] else []

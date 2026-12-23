@@ -8,6 +8,20 @@ program spectracer-check, whose check is proved equivalent to the definition
 of conformance (see lean/SpecTracer/Structure.lean). The Lean program compares
 named things and two kinds of link, so a module diagram is sent to it as things
 with one kind of link.
+
+A drawn arrow gets one of three outcomes, and Lean decides which:
+  confirmed       a matching fact exists
+  not found       no matching fact, and the arrow cannot be hiding: an error, reported
+                  under "hallucinations"
+  cannot confirm  no matching fact, both ends exist in the code, and the element the arrow
+                  starts from is uncertain for that kind of arrow: reported under
+                  "cannot_confirm", unverified, and not by itself a reason to fail
+Python's part is to tell Lean which elements are uncertain:
+  inheritance from a class   a base of the class could not be resolved
+  "uses" from a class        a name in one of its annotations could not be resolved, or one
+                             of its methods has a call site that could not be resolved
+  import from a module       the module calls importlib.import_module or __import__
+  transition of a field      the state machine for the field has any "unknown" entry
 """
 from __future__ import annotations
 
@@ -60,6 +74,26 @@ def _binder(kind: str, ids: list[str]):
     return bind
 
 
+def _unique(edges: list) -> list[list[str]]:
+    """Each link once, in the order drawn (two drawn names can stand for one element)."""
+    out: list[list[str]] = []
+    for edge in edges:
+        if list(edge) not in out:
+            out.append(list(edge))
+    return out
+
+
+def _outcomes(findings: dict, kinds: tuple[str, ...]) -> dict:
+    """Counts of drawn arrows by outcome, taken from the lists Lean returned."""
+    count = lambda prefix: sum(len(findings[prefix + kind]) for kind in kinds)
+    return {"confirmed": count("confirmed"), "not_found": count("hallucinated"), "cannot_confirm": count("cannotConfirm")}
+
+
+def _because(doubt: dict[str, list[str]], edges: list[list[str]]) -> dict[str, list[str]]:
+    """Why each element that starts a "cannot confirm" arrow is uncertain."""
+    return {start: doubt[start] for start in sorted({e[0] for e in edges}) if start in doubt}
+
+
 def _coverage(drawn: list[str], in_code: list[str]) -> dict:
     present = set(in_code)
     return {
@@ -86,16 +120,26 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None) -
 
 def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all") -> dict:
     facts = extract(package_dir)
+    # Where a link from a class could be hiding, by kind of link: class -> the places.
+    doubt: dict[str, dict[str, list[str]]] = {"inherits": {}, "uses": {}}
+    for u in facts["unknown"]:
+        doubt[u["kind"]].setdefault(u["from"], []).append(f'unresolved name {u["text"]!r} ({u["file"]}:{u["line"]})')
     if uses == "annotations":
         facts["uses"] = [e for e in facts["uses"] if e["via"] == "annotation"]
+    else:       # a call cannot hide an annotation, so call sites count only under the "all" rule
+        mods = extract_modules(package_dir, facts)
+        owner = {f["id"]: f["class"] for f in mods["functions"]}
+        for call in mods["unresolved_calls"]:
+            if owner.get(call["from"]):
+                doubt["uses"].setdefault(owner[call["from"]], []).append(f'unresolved call {call["text"]!r} ({call["file"]}:{call["line"]})')
     bind = _binder("class", [c["id"] for c in facts["classes"]])
     bound = {name: bind(diagram.full_names.get(name, name)) for name in diagram.classes}
-    drawn_uses = [[bound[a], bound[b]] for a, b in diagram.uses]
+    drawn_uses = _unique([bound[a], bound[b]] for a, b in diagram.uses)
     payload = {
         "diagram": {
             "classes": [bound[c] for c in diagram.classes],
-            "inherits": [[bound[a], bound[b]] for a, b in diagram.inherits],
-            "uses": [[bound[a], bound[b]] for a, b in diagram.uses],
+            "inherits": _unique([bound[a], bound[b]] for a, b in diagram.inherits),
+            "uses": drawn_uses,
         },
         "code": {
             "classes": [c["id"] for c in facts["classes"]],
@@ -104,6 +148,7 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
             "uses": [[e["from"], e["to"]] for e in facts["uses"]
                      if not e.get("redundant") or [e["from"], e["to"]] in drawn_uses],
         },
+        "uncertain": {kind: sorted(doubt[kind]) for kind in ("inherits", "uses")},
     }
     findings = _lean(payload)
 
@@ -119,6 +164,11 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
             "inherits": findings["hallucinatedInherits"],
             "uses": findings["hallucinatedUses"],
         },
+        # No matching fact, but the link could be hiding. Unverified: neither an error nor checked.
+        "cannot_confirm": {"inherits": findings["cannotConfirmInherits"], "uses": findings["cannotConfirmUses"]},
+        "cannot_confirm_because": {"inherits": _because(doubt["inherits"], findings["cannotConfirmInherits"]),
+                                   "uses": _because(doubt["uses"], findings["cannotConfirmUses"])},
+        "outcomes": _outcomes(findings, ("Inherits", "Uses")),
         "omissions": {
             "inherits": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedInherits"]],
             "uses": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedUses"]],
@@ -135,9 +185,13 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
     ids = [m["id"] for m in facts["modules"]]
     bind = _binder("module", ids)
     bound = {n: bind(diagram.full_names.get(n, n)) for n in diagram.nodes}
+    doubt: dict[str, list[str]] = {}
+    for d in facts["dynamic_imports"]:
+        doubt.setdefault(d["from"], []).append(f'dynamic import {d["text"]!r} ({d["file"]}:{d["line"]})')
     payload = {
-        "diagram": {"classes": [bound[n] for n in diagram.nodes], "inherits": [], "uses": [[bound[a], bound[b]] for a, b in diagram.imports]},
+        "diagram": {"classes": [bound[n] for n in diagram.nodes], "inherits": [], "uses": _unique([bound[a], bound[b]] for a, b in diagram.imports)},
         "code": {"classes": ids, "inherits": [], "uses": [[e["from"], e["to"]] for e in facts["imports"]]},
+        "uncertain": {"inherits": [], "uses": sorted(doubt)},
     }
     findings = _lean(payload)
     where = {(e["from"], e["to"]): f'{e["file"]}:{e["line"]}' for e in facts["imports"]}
@@ -146,6 +200,9 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
         "conforms": findings["conforms"],
         "decided_by": "lean",
         "hallucinations": {"modules": findings["hallucinatedClasses"], "imports": findings["hallucinatedUses"]},
+        "cannot_confirm": {"imports": findings["cannotConfirmUses"]},
+        "cannot_confirm_because": {"imports": _because(doubt, findings["cannotConfirmUses"])},
+        "outcomes": _outcomes(findings, ("Uses",)),
         "omissions": {"imports": [{"edge": e, "at": where.get(tuple(e))} for e in findings["omittedUses"]]},
         "unknown": [],
         "unchecked_labels": diagram.unchecked_labels,
@@ -155,7 +212,9 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
 
 def _check_states(diagram: StateDiagram, package_dir: str | Path) -> dict:
     """States stand in for classes, transitions for "uses" links, and the start marker is
-    one more state. A one-word label is sent as a link from the transition to the method."""
+    one more state. A one-word label is sent as a link from the transition to the method.
+    When the state machine has any "unknown" entry, every state (and the start marker) is
+    uncertain for transitions. A label is never uncertain: a label with no fact is an error."""
     if not diagram.subject or "." not in diagram.subject:
         raise SubjectNotFound("a state diagram must name its subject in a title block, as 'title: Class.field'")
     class_name, _, field = diagram.subject.rpartition(".")
@@ -166,6 +225,7 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path) -> dict:
     machine = machines[0]
     arrow = lambda a, b: f"{a} --> {b}"
     drawn_start = [START] if diagram.initial else []
+    doubt = [f'{u["kind"]} {u["text"]!r} ({u["file"]}:{u["line"]})' for u in machine["unknown"]]
     payload = {
         "diagram": {
             "classes": diagram.states + drawn_start,
@@ -177,6 +237,7 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path) -> dict:
             "uses": sorted({(t["from"], t["to"]) for t in machine["transitions"]}) + [(START, s) for s in machine["initial"]],
             "inherits": [[arrow(t["from"], t["to"]), t["method"]] for t in machine["transitions"]],
         },
+        "uncertain": {"inherits": [], "uses": machine["states"] + [START] if doubt else []},
     }
     payload["code"]["uses"] = [list(e) for e in payload["code"]["uses"]]
     findings = _lean(payload)
@@ -198,6 +259,9 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path) -> dict:
             "transitions": findings["hallucinatedUses"],
             "labels": findings["hallucinatedInherits"],
         },
+        "cannot_confirm": {"transitions": findings["cannotConfirmUses"]},
+        "cannot_confirm_because": {"transitions": {e[0]: doubt for e in findings["cannotConfirmUses"]}},
+        "outcomes": _outcomes(findings, ("Uses",)),     # arrows only; labels are not counted here
         "omissions": {"transitions": omitted},
         "unknown": [{"from": machine["class"], **u} for u in machine["unknown"]],
         "unchecked_labels": diagram.unchecked_labels,

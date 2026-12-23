@@ -36,8 +36,16 @@ class ReExport(unittest.TestCase):
         r = check(text, PACKAGE)
         self.assertTrue(r["conforms"], r)
         self.assertEqual([u["text"] for u in r["unknown"]], ["Base"])
-        wrong = check(text + "    Engine <|-- Odd\n", PACKAGE)
-        self.assertEqual(wrong["hallucinations"]["inherits"], [[U + "Odd", E]])
+        # Since Run 8: Odd's base is the variable Base, which the extractor cannot resolve, so an
+        # inheritance arrow from Odd is not an error; it is listed as not confirmed.
+        unsure = check(text + "    Engine <|-- Odd\n", PACKAGE)
+        self.assertTrue(unsure["conforms"])
+        self.assertEqual(unsure["hallucinations"]["inherits"], [])
+        self.assertEqual(unsure["cannot_confirm"]["inherits"], [[U + "Odd", E]])
+        self.assertEqual(unsure["outcomes"], {"confirmed": 3, "not_found": 0, "cannot_confirm": 1})
+        # an inheritance arrow from a class whose bases were all resolved is still an error
+        wrong = check(text + "    Engine <|-- Shed\n", PACKAGE)
+        self.assertEqual(wrong["hallucinations"]["inherits"], [[U + "Shed", E]])
 
 
 if __name__ == "__main__":

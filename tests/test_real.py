@@ -86,9 +86,14 @@ class Cachetools(unittest.TestCase):
     def test_planted_errors_still_caught(self):
         good = (FIXTURES / "cachetools.classes.first-draft.mmd").read_text(encoding="utf-8")
         r = check(good + "    TTLCache <|-- LRUCache\n    FIFOCache ..> _Link\n    class Evictor\n", CACHETOOLS)
+        self.assertFalse(r["conforms"])
         self.assertEqual(r["hallucinations"]["classes"], ["Evictor"])
         self.assertEqual(len(r["hallucinations"]["inherits"]), 1)
-        self.assertEqual(len(r["hallucinations"]["uses"]), 1)
+        # Since Run 8: FIFOCache has call sites the extractor cannot resolve, so the false "uses"
+        # arrow from it is no longer an error; it is listed as not confirmed, never as confirmed.
+        self.assertEqual(r["hallucinations"]["uses"], [])
+        self.assertEqual(r["cannot_confirm"]["uses"], [["cachetools.FIFOCache", "cachetools.TTLCache._Link"]])
+        self.assertEqual(r["outcomes"]["confirmed"], 13)        # the 13 arrows of the first draft, and no other
         kept = "\n".join(l for l in good.splitlines() if "TTLCache ..> _Link" not in l) + "\n    class _Link\n"
         self.assertEqual([o["edge"][1] for o in check(kept, CACHETOOLS)["omissions"]["uses"]], ["cachetools.TTLCache._Link"])
 
@@ -102,7 +107,12 @@ class Tinydb(unittest.TestCase):
 
     def test_class_diagram_has_only_the_true_finding(self):
         r = check((FIXTURES / "tinydb.classes.first-draft.mmd").read_text(encoding="utf-8"), TINYDB)
-        self.assertEqual(r["hallucinations"], {"classes": [], "inherits": [["tinydb.database.TinyDB", "tinydb.table.Table"]], "uses": []})
+        # Since Run 8: TinyDB's base is the variable TableBase, which the extractor cannot resolve,
+        # so "TinyDB inherits Table" is no longer an error. It is listed as not confirmed.
+        self.assertEqual(r["hallucinations"], {"classes": [], "inherits": [], "uses": []})
+        self.assertEqual(r["cannot_confirm"], {"inherits": [["tinydb.database.TinyDB", "tinydb.table.Table"]], "uses": []})
+        self.assertEqual(r["outcomes"], {"confirmed": 14, "not_found": 0, "cannot_confirm": 1})
+        self.assertTrue(r["conforms"])
         self.assertEqual(r["omissions"], {"inherits": [], "uses": []})
         self.assertEqual([(u["from"], u["text"]) for u in r["unknown"]], [("tinydb.database.TinyDB", "TableBase")])
 

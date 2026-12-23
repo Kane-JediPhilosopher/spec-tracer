@@ -53,6 +53,7 @@ Status: **confirmed** = stated by the user as a requirement. **provisional** = a
 | R-V28 | Spec sheet items carry a structured claim next to the quote; functional items are listed as "functional, not checked in v1" and counted in coverage; approvals record a fingerprint so changed items are marked "needs re-review" | confirmed | User, 2026-12-22 | Not yet defined |
 | R-V13 (update) | Archify: credited in the README and kept as eval baseline; optional adapters after state diagrams; its licence read before any of its code or format is adopted. Still no core dependency | confirmed | User, 2026-12-22 | Not yet defined |
 | R-V17 (update) | Diagram coverage: only types whose claims code can confirm. Built: class, module, state. Next, in order: sequence, component, object, activity (in part). Use case, deployment and timing diagrams are rejected with a message. Mermaid and PlantUML for the supported types | confirmed | User, 2026-12-22 | Not yet defined |
+| R-V29 | A drawn arrow has three outcomes: confirmed, not found, cannot confirm. "Cannot confirm" is labelled unverified and is not an error | confirmed | User, 2026-12-23 | Run Log, Run 8 |
 
 ## Documentation
 

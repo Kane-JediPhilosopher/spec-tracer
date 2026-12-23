@@ -80,3 +80,11 @@
 - 2026-12-22 — First commit made (b1c981e, main). Then the three approved fixes: full names in diagrams, nested-class methods and state, fetch script. 88 tests pass; the fixes are not committed — Claude
 - 2026-12-22 — Run 6 (first held-out repo, tinydb): module diagram clean; class diagram 3 findings, 1 true and 2 checker errors. Run 7 fixed re-exports and dynamic bases; bar met. 95 tests pass; work after b1c981e is uncommitted — Claude
 - 2026-12-22 — Asked for a second commit (the fixes, Runs 6 and 7) — User
+- 2026-12-22 — Second commit made (905f2f6). Claude's view of v1 so far given on request: promising prototype, class-diagram check not yet reliable on unseen code; suggested measuring before building more (provisional) — Claude
+- 2026-12-23 — Agreed to measure before building more (Option A: two more held-out repos, a missed-link measurement, a look at how real code holds state), ahead of the rest of the queue — User
+- 2026-12-23 — Build the three outcomes (confirmed / not found / cannot confirm) first, then the measurement runs, in the background — User
+- 2026-12-23 — Bars written for Runs 8 (three outcomes), 9 (two held-out repos) and 10 (seeded code changes) before any of the work — Claude
+- 2026-12-23 — Machine restarted by the user (memory use); both background jobs were cut off. Run 8 found built on disk: Lean builds, 134 tests pass; cost table not done; Runs 9, 10 and the state survey not done — Claude
+- 2026-12-23 — GitHub repo: the user's own account, name spec-tracer, public; push everything done so far; commits to carry the personal email the user gave, not the work one — User
+- 2026-12-23 — Licence file added on GitHub by the user (MITNC-1.0, identifier LicenseRef-MITNC-1.0). Not to be edited by Claude — User
+- 2026-12-23 — Remove the "Co-Authored-By" lines from all commit messages before the first push, then push — User
