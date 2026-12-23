@@ -88,3 +88,19 @@
 - 2026-12-23 — GitHub repo: the user's own account, name spec-tracer, public; push everything done so far; commits to carry the personal email the user gave, not the work one — User
 - 2026-12-23 — Licence file added on GitHub by the user (MITNC-1.0, identifier LicenseRef-MITNC-1.0). Not to be edited by Claude — User
 - 2026-12-23 — Remove the "Co-Authored-By" lines from all commit messages before the first push, then push — User
+- 2026-12-23 — Pushed to GitHub by the user (main at f0ff4f0, public). Back to the tests — User
+- 2026-12-23 — Run 8 cost table: of 26 false arrows in existing tests, 23 still not found, 3 now cannot confirm, 0 confirmed — Claude
+- 2026-12-23 — Runs 9 and 10 recorded. Module diagrams clean on two more repos; class diagrams 1 to 8 checker errors each; seeded changes: 6 of 12 added links missed silently, and 1 false arrow stayed confirmed (name shadowing), which breaks the hard rule. No fix made yet — Claude
+- 2026-12-23 — State survey recorded (17 projects): Enum-held state is 3.8% of state-like attributes; None-or-value and boolean flags are about 80%. The Enum-only state check covers very little real code — Claude
+- 2026-12-23 — Do the shadowing fix, then a survey of existing analysers and a bake-off against our extractor, in the background — User
+- 2026-12-23 — Bars written for Run 11 (shadowing) and Run 12 (bake-off) before the work — Claude
+- 2026-12-23 — Add an acknowledgement to the README: internship project at the user's company, no company data in the repo; wording left to Claude — User. Committed locally (ef13c96, README only); push is the user's
+- 2026-12-23 — README edited online by the user (further acknowledgement); local repo brought in line (main at d9de204) — User / Claude
+- 2026-12-23 — The background job for Runs 11 and 12 was stopped by the user before it reported. Partial, unverified edits for Run 11 are in the working folder; not restarted — Claude
+- 2026-12-23 — The background job for Runs 11 and 12 was resumed by the user and is running again — User
+- 2026-12-23 — Run 11 recorded: shadowing fixed with symtable, bar met, 160 tests pass. Run 12 recorded: bake-off of mypy, Jedi and scip-python against the extractor; mypy found the most (extractor wrong in 29 of 31 disagreements read) but only through internals; no winner declared, decision is the user's — Claude
+- 2026-12-23 — Stated assumption: the codebase being analysed is stable, and Spec Tracer is mainly a debugging and alignment-checking tool. On that basis the user leans to mypy being sufficient for now; asked for Claude's thoughts, not yet a final decision — User
+- 2026-12-23 — Asked for the next work as a parallel plan; Claude drafted one (four waves, two jobs at a time). Instruction: keep everything reversible; do not start yet — User
+- 2026-12-23 — Copy the whole repo into the WSL Linux file system and continue there, for speed — User. Copied to `~/projects/spec-tracer`; the Desktop copy is left as it was, as a fallback, and is no longer the working copy — Claude
+- 2026-12-23 — Copy verified in the new location: same git state as the Desktop copy, Lean builds, 160 tests pass in 13 s (70 to 150 s on the Windows drive). Recorded in this copy only — Claude
+- 2026-12-23 — Asked for three commits: Run 9 diagrams, the shadowing fix, the masterfile records — User

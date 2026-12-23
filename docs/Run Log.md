@@ -12,6 +12,75 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-23 — Run 12: bake-off, existing analysers against the current extractor
+
+**Change under test:** none to the tool. Compares fact-gathering by two or three existing analysers with Spec Tracer's extractor as it stands after Run 11. Baseline: the extractor's own results on the same inputs.
+
+**Bar (written 2026-12-23, before the candidates are chosen or anything is run):**
+- A short survey first: candidates listed with licence, how they are installed, whether they work without running the target code, and whether they expose what they could not resolve. Two or three are chosen for the trial, with the reason for each choice and each rejection.
+- Each candidate gets a small adapter that produces the same facts as the extractor (classes, inherits, uses). Adapters and installs live under `.external/bakeoff/`, in their own environment; nothing under `src/` or `lean/` changes during this run. Target code is never executed.
+- Test 1: the Run 10 seeded changes, recreated from the recorded plan (12 added links, 1 control, 14 removed links). Per candidate and for the extractor: added links seen / flagged as unresolved / silent; control (false link or not); removed links (gone from the facts or still present).
+- Test 2: the class facts for pyparsing and tenacity. Per candidate: facts both have, facts only the extractor has, facts only the candidate has. Up to 20 disagreements per repo per candidate are read against the code and classed as extractor wrong, candidate wrong, or a difference of definition.
+- Also reported: whether unresolved names can be listed, time per repo, size of the adapter in lines, any crash.
+- No target and no winner declared by the agent. The choice (replace the layer, keep ours, or second opinion) is the user's.
+
+**Settings:** as Run 8, plus the candidates' versions, recorded with the results.
+
+**Results (2026-12-23; background agent; extractor as after Run 11, unchanged during this run per sha256; judgments are the agent's):**
+- Survey: Jedi, astroid, LibCST, Griffe, mypy, pyright, pytype, scip-python compared from current docs and registries. Chosen: mypy 2.5.0 (pure-Python build), Jedi 0.20.2, scip-python 0.6.8 (on Node 18, already on the machine). Rejected: astroid (same kind of engine as Jedi, LGPL; it does expose "uninferable", untested here), LibCST (per-file only), Griffe (bodies not analysed per its docs), pyright (no fact export), pytype (archived).
+- All four agree exactly on unchanged itsdangerous (18 classes, 14 inherits, 16 uses).
+- Test 1, added links with static evidence (9), present / flagged / absent: extractor 6/0/3; mypy 8/0/1; Jedi 6/2/1; scip-python 7/0/2. Added links with no static evidence (3), flagged / absent: extractor 2/1; mypy 2/1; Jedi 1/2; scip-python 0/3. Control: no false link from any. Removed links (14): gone for all four.
+- Counting note: Run 10 recorded two of these cases as silent for the extractor; here they count as flagged because a new unresolved call appears on the class. Same tool behaviour, different counting.
+- Test 2, facts only the candidate has (uses), tenacity / pyparsing: mypy 11 / 62; Jedi 0 / 61; scip-python 1 / 10. Facts only the extractor has: mypy 0 / 2; Jedi 40 / 1; scip-python 9 inherits / 28 inherits plus 1 use.
+- Judged disagreements: against mypy, extractor wrong in 29 of 31 read, the other 2 a difference of definition (causes: star imports, type aliases, quoted names in subscripts and casts, sibling nested classes). Against Jedi: on tenacity Jedi wrong in 20 of 20 (it returns nothing for quoted annotations); on pyparsing extractor wrong in 19 of 20. Against scip-python: it drops inheritance links for classes referred to before their definition (20 of 30 read were its errors).
+- Flakiness: Jedi lost an unrelated link in 4 of 28 runs and had it on re-run; cause not established. scip-python dropped unrelated inheritance links in 2 seeded cases, reproducibly.
+- Unresolved names: mypy can list them; Jedi only as empty results; scip-python not at all.
+- Time on pyparsing: extractor 1 s; mypy 8 s; scip-python 26 s; Jedi 281 s. Peak memory: 34 MB; 125 MB; 446 MB; 278 MB.
+- Adapters: 79 to 188 lines each plus 83 shared lines of our own logic (class list, which class body a position is in). mypy's documented API is text only; the adapter uses internals that mypy says may change, and the compiled build could not be used that way.
+- Incidents: uv and npm installs failed with caches on the Windows drive, so packages were unpacked by hand after checksum checks; Jedi wrote a cache outside the repo on its first runs (deleted; Claude confirmed it is gone); call-site resolution was not compared.
+- No winner declared. Bar met on every item.
+
+---
+
+## 2026-12-23 — Run 11: local names no longer mistaken for classes
+
+**Change under test:** one change. The extractor (and the call resolution in `modules.py` if it has the same fault) uses Python's own scope analysis (standard library `symtable`) so that a name bound locally in a function is not read as a class or module of the same name. Baseline: commit f0ff4f0 plus Run 10's findings (control claimed a false link; a shadowed arrow stayed confirmed).
+
+**Bar (written 2026-12-23, before the change):**
+- Run 10's two failing cases, recreated on a copy of itsdangerous: the control claims no link and the diagram conforms; the shadowed arrow is no longer confirmed (not found or cannot confirm).
+- New fixture, each case tested: a local assignment, a parameter, a loop variable, a `with ... as` name, an `except ... as` name, a comprehension variable, a name bound in a nested function, and an import inside a function, each sharing a name with a class: no link is claimed. A name declared `global` in a function and a name only read (never bound) in a function still count as the class. A name bound locally only after a use in the same function is still local (Python's rule) and claims no link.
+- Lean is not changed.
+- All existing tests pass unchanged; any test that has to change is listed with the reason, none deleted.
+- The checks on the five real repos' saved diagrams are re-run; any change in the counts of confirmed, not found, cannot confirm or omissions against Runs 8 and 9 is listed and explained case by case.
+
+**Settings:** as Run 8; starting point commit f0ff4f0.
+
+**Results (2026-12-23; built by a background agent; Claude re-ran the full suite afterwards):**
+- Change: `extract.py` and `modules.py` now use `symtable` to know which names are local in each function. Lean and `check.py` unchanged.
+- Run 10's control: no link claimed, diagram conforms (before: a false omission). Run 10's shadowed arrow: now cannot confirm (before: confirmed). The hard-rule breach found in Run 10 is closed for this cause.
+- New fixture and 26 tests cover every case in the bar. 160 tests pass (Claude's run: 68 s); no existing test changed or deleted. Per the agent, 31 of the new tests and subtests fail on the old code.
+- Five real repos, 11 saved diagrams: results byte-identical before and after; raw facts identical. No differences to explain.
+- Two choices slightly beyond the narrowest fix: a local name used in an annotation is listed as unknown; an import made inside a function no longer renames things for the whole module.
+- Noticed, not fixed: names bound in a class body; sibling nested classes; local names that match a builtin; function-level imports merged across functions; `behaviour.py` has no scoping; only Python 3.12 was exercised.
+- Bar: met on every item.
+
+---
+
+## 2026-12-23 — Survey: how real Python code holds object state (not a test of the tool; no bar)
+
+**Method:** background agent; 17 projects chosen by the agent (12 new, permissive licences, plus the five already used), 1,142 classes; a throwaway script (`.external/survey/scan.py`, not committed) finds attributes of `self` that look like state and sorts them by how they are written. Strict rule: assigned in a method other than `__init__` and read in a condition.
+
+**Results (2026-12-23):**
+- 239 state-like attributes under the strict rule, in 102 classes (8.9% of classes).
+- Shares: switched between None and a value 55.6%; boolean flags 25.1%; other (presence, state objects) 10.0%; string values 4.6%; Enum members 3.8% (9 attributes, in 4 of 17 projects); integer constants 0.8%.
+- Enum, constants and strings together ("one attribute, named set of values"): 22 of 239, 9.2%.
+- Of the Enum cases only one project assigns `self.x = Enum.MEMBER` directly in the form the state check expects; others test through a getter, assign from a parameter, or use aliases and a property.
+- By-eye check of 25 detections: 14 clearly lifecycle state, 4 borderline, 7 not.
+- Missed by the script: state read through a getter or stored outside the object, state as a bound method, state objects (state pattern), generator position, state kept in another object or a dict.
+- Reliability: ordering sound, percentages rough (chosen sample; one class contributes 29 detections; mirrored sync/async code shifts shares by a few points). "Enum is a small minority" held under every variant tried.
+
+---
+
 ## 2026-12-23 — Run 10: seeded changes to code, to measure the two silent errors
 
 **Change under test:** none (the tool as it stands after Run 8). Measures what Runs 3 to 7 could not: links the tool fails to report, and false arrows it lets pass. Baseline: none.
@@ -23,6 +92,14 @@ Each run is one dated section with:
 - Reported: per change, the outcome; totals of caught, surfaced as unknown or cannot confirm, and silent. No target is set. Any silent result is recorded as a failure with its cause, and nothing in `src/` or `lean/` is changed before the results are recorded.
 
 **Settings:** as Run 8.
+
+**Results (2026-12-23; background agent, tool at commit f0ff4f0 unchanged; plan with expected outcomes written before the runs, except one removal added after the first batch):**
+- Baseline: itsdangerous diagram conforms, 30 arrows confirmed.
+- Added links, 12: reported 6 (parameter annotation, quoted return annotation, constructor call, raise, class attribute default, import under another name). Silent 6, each a failure: call on an un-annotated parameter; `globals()[...]`; `getattr(module, "...")`; use through a module-level helper function; quoted name inside `Callable[[...]]`; module-level type alias. Surfaced as unknown or uncertain: 0. The bar expected the no-static-evidence cases to surface; none did.
+- Control (a local variable with a class's name): a false link was claimed, and the diagram failed. Failure. Cause: the extractor has no local scopes.
+- Removed links, 14: not found 5 (all inheritance and generic-base cases); cannot confirm 8 (all uses cases; the diagram still conformed each time); still confirmed 1. That one is a false claim passing as checked, the first observed: after `SignatureExpired = BadTimeSignature` inside a method, the arrow to `SignatureExpired` stays confirmed. Same cause as the control. This breaks the hard rule (no false claim labelled checked).
+- No removed "uses" arrow was reported as an error, because every class that starts a "uses" arrow in this diagram has at least one unresolved call. In most cases the stated reason (for example a call on a bytes value) could not in fact hide the removed link.
+- Summary against the bar: 6 silent misses, 1 false link claimed, 1 false arrow confirmed. All recorded as failures; nothing changed in `src/` or `lean/`.
 
 ---
 
@@ -38,6 +115,16 @@ Each run is one dated section with:
 - No change to `src/` or `lean/` between the end of Run 8 and the recording of these results. No target is set; zero checker errors on class diagrams would be a first.
 
 **Settings:** as Run 8.
+
+**Results (2026-12-23; one run per diagram by a background agent, tool at commit f0ff4f0, `src/` and `lean/` unchanged per git status; findings judged by that agent, not re-read by Claude):**
+- Repos: pyparsing 3.0.9 (commit 01969ff3, MIT, 11 modules, 10,451 lines, 104 classes; ships its own class diagram in `docs/`, PlantUML) and tenacity 9.2.1 (commit 4410996d, Apache-2.0, 12 modules, 2,442 lines, 56 classes; no diagram).
+- Module diagrams: pyparsing 29 of 29 arrows confirmed, tenacity 32 of 32; no findings, 0 checker errors.
+- pyparsing, published diagram (hand transcription, 71 classes, 63 inheritance arrows): 52 confirmed; 8 arrows and 1 class not found, all true (the published diagram names `_PositionToken`, the code has `PositionToken`; one arrow skips an intermediate class); 3 cannot confirm (all real links); 84 omissions (80 are uses, which the published diagram does not draw at all), 82 true, 2 checker errors. Checker errors 2 of 63 drawn arrows.
+- pyparsing, first draft (105 classes, 186 arrows): 158 confirmed; 2 arrows and 1 class not found, all 3 checker errors (a class defined inside a function is not extracted; a re-export through `from .core import *` is not followed); 26 cannot confirm (24 real links, 2 over-drawn by the drawer); 46 omissions, 40 true, 6 checker errors (code of a nested class counted for its outer class; arguable). Checker errors 8 of 186.
+- tenacity, first draft (56 classes, 94 arrows): 87 confirmed; 1 not found, a checker error (a quoted name inside a subscripted annotation is not read); 6 cannot confirm, all real links whose stated reason is where they hide; 35 omissions, all true (31 are strategy classes naming `RetryCallState`, drawn only on the bases). Checker errors 1 of 94.
+- Zero checker errors on a class diagram was not reached. Shares: 2/63, 8/186, 1/94 (Run 6: 2 of 15).
+- Seen in passing: `from .exceptions import *` is not followed, so at least 31 real links in pyparsing went unreported (silent misses).
+- Caveats: the drawer read the checker's code before drawing, so it is not independent in the sense the bar intended; for pyparsing it used a text scan to help choose what to draw; the transcription made 8 kinds of guess (listed in the file header); the fetch script failed on its final rename for pyparsing and the folder was renamed by hand; omissions where a subclass names its ancestor in an annotation were classed true (21), though the tool treats the same link as optional when it is a body reference.
 
 ---
 
@@ -61,6 +148,14 @@ Each run is one dated section with:
 - Existing tests changed, 3, none deleted: (1) cachetools, a planted false "uses" arrow from FIFOCache is now cannot confirm, not an error; (2) tinydb, "TinyDB inherits Table", the one true finding of Run 6, is now cannot confirm and that diagram now conforms; (3) re-export fixture, a false inheritance arrow from a class with an unresolved base is now cannot confirm (a new assertion keeps the error case for a fully read class).
 - **Not done:** the cost table the bar asks for (planted false arrows by kind: still not found / moved to cannot confirm). The script for it was half written. Two moves are already known from the changed tests above, one of them a true finding. No case of a false arrow shown as confirmed was seen in the tests.
 - Runs 9 and 10 were not started. The survey of how code holds state was cut off after downloading projects; no numbers yet.
+
+**Results, continued (2026-12-23; cost table, run by Claude with the script the cut-off job left in `.external/_cost.py`; tool at commit f0ff4f0):**
+- 26 false arrows and labels from the existing tests (25 planted, plus the one true finding drawn in the tinydb first draft). Still not found: 23. Moved to cannot confirm: 3. Shown as confirmed: 0.
+- By kind (not found / cannot confirm): inheritance 7 / 2; uses 6 / 1; import 2 / 0; transition 5 / 0; method label 3 / 0.
+- The 3 that moved: re-export fixture, inheritance from a class whose base is an unresolved variable; cachetools, uses from FIFOCache, which has 3 unresolved calls; tinydb, "TinyDB inherits Table" (true finding of Run 6), base is the unresolved variable TableBase.
+- Note: the rule is coarse. FIFOCache's unresolved calls (two default-argument functions and a dict method) could not in fact hide a link to `_Link`, yet they make every false "uses" arrow from FIFOCache unverified.
+- The 39 new tests cover each bar item by name (class, module and state arrows; the split made in Lean; the report). Claude read the list and ran them; it did not audit each assertion.
+- Bar: met on every item, with the cost above. Which arrows count as "planted in the existing tests" was chosen by the cut-off job, not checked independently.
 
 ---
 

@@ -129,10 +129,18 @@ Update 2026-12-21, later the same day: Q4, Q6, Q11, Q12, Q13, Q14 and Q15 answer
 | 2026-12-22: three fixes approved by the user: a class can be named in full in a diagram (`class Node["pkg.mod.Outer.Node"]`, or by the end of its dotted name), and a short name that fits several classes is refused with that hint; methods, calls and state fields of classes defined inside classes are now analysed; `scripts/fetch_external.py` fetches the pinned third-party repos (its output was compared with the copies the tests used: identical) | Claude | done 2026-12-22; 88 tests pass; not yet committed |
 | 2026-12-22: first commit | Claude, asked by the user | done: b1c981e on main (65 files). The three fixes above came after it |
 | 2026-12-22: queue item 1, third real repo (tinydb), held out | Claude | done; Run Log, Run 6: module diagram clean, class diagram 1 true finding and 2 checker errors. Run 7 fixed the cause (re-exports) and a silent drop of dynamic bases; 95 tests pass; not committed |
-| 2026-12-23: measure before building more: two more held-out repos, a missed-link measurement on one small repo, a look at how real code holds state | Claude | agreed by the user 2026-12-23; goes ahead of the queue below; not started |
+| 2026-12-23: measure before building more: two more held-out repos, a missed-link measurement on one small repo, a look at how real code holds state | Claude | done 2026-12-23: Run Log, Runs 9 and 10 and the state survey. Followed by Run 11 (shadowing fix) and Run 12 (bake-off) |
 | Queue, in order (User asked 2026-12-22 to queue the rest): (1) a third real repo, untuned, class and module diagrams; (2) the state check on real code that has an Enum state field; (3) sequence diagrams checked against the call graph; (4) nested states; (5) PlantUML parser; (6) spec sheet skill with structured claims and fingerprints; (7) the harness (draft, check, repair, capped at 5 rounds) and the Claude Code skill; (8) Archify adapters, after reading its licence; (9) CI output | Claude | queued |
-| When the GitHub repo is created: select the MITNC-1.0 licence (asked by the user 2026-12-22). Before applying: confirm the exact licence text and identifier (Claude has not verified "MITNC-1.0" against a licence list), and add the LICENSE file and the `license` field in `pyproject.toml` | User decides, Claude applies | backlog |
+| When the GitHub repo is created: select the MITNC-1.0 licence (asked by the user 2026-12-22). Before applying: confirm the exact licence text and identifier (Claude has not verified "MITNC-1.0" against a licence list), and add the LICENSE file and the `license` field in `pyproject.toml` | User decides, Claude applies | done 2026-12-23 by the user: LICENSE added on GitHub (identifier LicenseRef-MITNC-1.0); Claude must not edit it. The `license` field in `pyproject.toml` is not added |
 | Confirm or reverse Claude's change to "uses" (annotations plus references in the body; a reference to the class's own ancestor optional) | User | **approved 2026-12-22, on condition it stays reversible.** Switch added: `check(..., uses="annotations")` or `SPECTRACER_USES=annotations` restores the old rule; each result records which rule was used |
+
+### Draft plan for the next work (Claude, 2026-12-23; provisional, the user said "don't start yet")
+- Rules: at most two background jobs at once; each job owns named files; one change per run with the bar first; everything reversible (user's instruction: switches with the old behaviour kept, one commit per job, nothing deleted, no pushed history rewritten).
+- Step 0: commit and push Runs 9 to 12 (needs the user's word).
+- Wave 1: mypy as the source of class links, pinned, behind a switch (Run 13) alongside a PlantUML parser; Claude picks two fresh held-out repos and reads Archify's licence.
+- Wave 2: tighten "cannot confirm" for uses (after mypy) alongside widening the state check to text values and constants; Claude drafts the spec sheet template.
+- Wave 3: the harness and Claude Code skill alongside sequence diagrams against the call graph.
+- Wave 4: one held-out run with the tool frozen; nested states and single flags; then Archify adapters and output for build pipelines.
 
 ## Surveys and research notes — nothing decided
 
@@ -282,6 +290,27 @@ The extractor can err two ways, and each has a visible and a silent result.
 - Multiplicity: partly. "One", "optional" and "many" can be read from a field's annotation (`B`, `B | None`, `list[B]`); exact counts cannot.
 - Composition versus aggregation: only as evidence. "A builds its own B and never hands it out" fits composition; "B is passed in" fits aggregation. The real difference is lifetime at run time, which static reading approximates.
 - None of this needs behavioural testing; it is the same field analysis as the effect summary. Optional test runs could add evidence for untyped fields and lifetimes.
+
+### Borrowing from linters, compilers and interpreters (discussion, 2026-12-23; Claude's proposals, provisional, none tested here)
+- User's question: can anything be borrowed from linters, compilers or interpreters for the faults found in Runs 9 and 10?
+- Name shadowing: Python's standard library module `symtable` exposes the compiler's own scope analysis (which names are local to each function). No new dependency.
+- Loose "cannot confirm" for uses: borrow name-based call resolution from call-graph building (class hierarchy analysis): an unresolved call `x.m()` can hide a link to class B only if B, or an ancestor of B, defines `m`; an unresolved bare call can hide anything.
+- Quoted names in annotations, type aliases, `import *` (with `__all__`), helper functions: all are standard name-resolution steps in linters and type checkers; each is a small addition to the extractor.
+- Calls on untyped values: local type inference as type checkers do (`x = Foo()` then `x.m()`); the rest stays unresolved.
+- A full type checker or inference library (pyright, mypy, Jedi, astroid) as a second opinion, not as the source of facts: disagreements get flagged. Adds a large unproved dependency, so kept optional.
+- Importing the target code to inspect it (what the interpreter does) gives exact answers but runs the code; stays optional, as the user decided for test runs.
+
+### Build the fact-gathering on an existing analyser? (discussion, 2026-12-23; nothing decided)
+- User's question: how much do compilers and linters overlap with Spec Tracer, and should it be built on top of them?
+- Claude's view: the overlap is large but confined to one layer, fact-gathering (name resolution, imports, call resolution). All checker errors and silent misses in Runs 3 to 10 came from that layer. No overlap for diagram parsing, the omission policy, the comparison and its Lean proof, the three outcomes, coverage, reports, or state-machine extraction.
+- Candidates named from memory, not yet checked: Jedi, astroid, LibCST (scope and qualified-name providers), Griffe, mypy, pyright, and SCIP indexers (one per language, common output format; relevant to Q18, other languages).
+- Risks: these tools tend to stay silent where they cannot resolve something, while Spec Tracer must list every unknown; dependency weight; API stability; licences.
+- **Accepted by the user 2026-12-23** ("do the shadowing fix, then the survey and bake-off"). Claude's proposal: a bake-off before more extractor work. Run two or three candidates and the current extractor on the Run 9 repos and the Run 10 seeded changes, bar written first, then decide. Do the small shadowing fix regardless.
+
+### mypy as the source of class facts (discussion, 2026-12-23; the user leans this way, not yet confirmed)
+- User's assumption (2026-12-23): the analysed codebase is stable; Spec Tracer is mainly a debugging and alignment checker.
+- Claude's view: agrees. Under that assumption mypy's extra time and memory do not matter, and missed links matter most, which is where mypy did best in Run 12. The real risk is mypy's internals changing, not the analysed code; pinning the mypy version handles it.
+- Claude's proposal (provisional): mypy becomes the source for class links (inherits, uses), version pinned, behind a switch so it is reversible; our extractor stays as fallback and as the cross-check, and stays the source for module imports and state machines. Conditions: everything mypy skips or cannot type is listed as unknown; promoted from the prototype through a run with a bar, the full test suite, and one new held-out repo.
 
 ### Dependence on the LLM core (discussion, 2026-12-21; nothing decided)
 - User's idea: compare Claude against smaller models (Inkling 2 Mini/Small, or a Nemotron model) as the framework's LLM core. User expects the deterministic part to be robust and diagram quality to depend on the model, since diagrams will need iterative LLM edits.
