@@ -89,6 +89,27 @@ check, or the environment variable SPECTRACER_STATE_CANNOT_CONFIRM:
   uncertain label with the unknown entries that could be it), "cannot_confirm_states_because" and
   "state_cannot_confirm_rule". Under "arrows" a result is byte for byte what it was before Run 21.
 
+State diagrams: the safety net (Run 25). The switch is the state_safety_net argument of check, or the
+environment variable SPECTRACER_STATE_SAFETY_NET; it is passed on to behaviour.state_machines, whose notes
+give the exact rule for what the code analysis cannot vouch for:
+  "off"  exactly as before Run 25.
+  "on"   (the default) the transitions the state machine lists as "unvouched" (each with an unknown entry of
+         kind "argument-switched" that gives the reason) are not sent to Lean as facts: not as transitions,
+         not as start arrows, not as labels. So a drawn arrow or label that has no other fact behind it is
+         "cannot confirm" (such a machine always has an unknown entry, so every state is uncertain for
+         transitions, and the entry names the method, so the label is uncertain by the Run 21 rule). A
+         drawn arrow that some other, sure, transition also makes is still confirmed. Under
+         state_cannot_confirm="arrows" a label cannot be "cannot confirm", so such a label is an error
+         there, as is every label with no fact behind it.
+         Omissions are as before: an unvouched transition that is not drawn is still reported as an
+         omission (the code may make it; the list of omissions must not miss one), and its entry is
+         marked "unvouched": true when no sure transition makes that arrow. So that both hold, a pair of
+         states with only unvouched transitions behind it is withheld from Lean when the diagram draws it
+         and sent when it does not; Lean gives every outcome from that list.
+         Writes of kind "setter-not-read" and "setattr-override" give no transition at all (see
+         behaviour.py), so arrows that rest on them are "cannot confirm" by the rule that was there before.
+         A result has one more key, "state_safety_net": the rule and the unvouched transitions.
+
 Class links (inherits, uses) come from mypy by default (see mypy_facts.py); mypy must be installed,
 and there is no fall-back when it is not. With facts="ast" (or SPECTRACER_FACTS=ast) they come from
 spectracer.extract, as they did by default before 2026-12-23 (Run 15). A class-diagram result names
@@ -112,7 +133,8 @@ from .mypy_facts import MypyUnavailable, differences, mypy_facts
 
 _STATE_RULES = ("all", "arrows")
 # Run 21: how an "unknown" entry of a state machine bears on a method label, by its kind (see the module notes).
-_BY_ITS_METHOD = ("write", "setattr", "nested-write", "recursion", "property-write")
+_BY_ITS_METHOD = ("write", "setattr", "nested-write", "recursion", "property-write",
+                  "setter-not-read", "setattr-override", "argument-switched")      # the last three: Run 25
 _NEVER_A_METHOD = ("initial", "enum-member")
 
 _DEFAULT_CHECKER = Path(__file__).resolve().parents[2] / "lean" / ".lake" / "build" / "bin" / "spectracer-check"
@@ -209,7 +231,7 @@ def _coverage(drawn: list[str], in_code: list[str]) -> dict:
 def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
           facts: str | None = None, cross_check: bool | None = None, record: str | None = None,
           notations: str | None = None, cannot_confirm: str | None = None,
-          state_cannot_confirm: str | None = None) -> dict:
+          state_cannot_confirm: str | None = None, state_safety_net: str | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
     rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
@@ -238,26 +260,34 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     state_cannot_confirm (state diagrams only): "all" (the default since Run 21): a drawn state that is
     an unread member of the Enum, and a method label that an unknown entry of the state machine could
     explain, are "cannot confirm"; "arrows": only transitions can be, as before Run 21.
-    SPECTRACER_STATE_CANNOT_CONFIRM sets the default. See the module notes for the exact rule."""
+    SPECTRACER_STATE_CANNOT_CONFIRM sets the default. See the module notes for the exact rule.
+
+    state_safety_net (state diagrams only): "on" (the default since Run 25): a transition, start arrow
+    or label that rests only on a state change the tool cannot vouch for is "cannot confirm", never
+    "confirmed"; "off": as before Run 25. SPECTRACER_STATE_SAFETY_NET sets the default. See the module
+    notes here and in behaviour.py."""
     notations = notations or os.environ.get("SPECTRACER_NOTATIONS", "all")
     if notations not in ("all", "mermaid"):
         raise ValueError(f"notations must be 'all' or 'mermaid', not {notations!r}")
     if notations == "all" and is_plantuml(diagram_text):
         # the parser is used directly, so every line number is a line of the PlantUML text
         diagram = plantuml.parse(diagram_text)
-        result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml", cannot_confirm, state_cannot_confirm)
+        result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml", cannot_confirm, state_cannot_confirm,
+                        state_safety_net)
         result["notation"] = "plantuml"
         result["ignored"] = plantuml.ignored_counts(diagram_text)
         return result
-    return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid", cannot_confirm, state_cannot_confirm)
+    return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid", cannot_confirm, state_cannot_confirm,
+                  state_safety_net)
 
 
 def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None, cross_check: bool | None,
-           record: str | None, notation: str, rule: str | None, state_rule: str | None = None) -> dict:
+           record: str | None, notation: str, rule: str | None, state_rule: str | None = None,
+           state_net: str | None = None) -> dict:
     if isinstance(diagram, ModuleDiagram):
         return _check_modules(diagram, package_dir)
     if isinstance(diagram, StateDiagram):
-        return _check_states(diagram, package_dir, notation, state_rule)
+        return _check_states(diagram, package_dir, notation, state_rule, state_net)
     uses = uses or os.environ.get("SPECTRACER_USES", "all")
     if uses not in ("all", "annotations"):
         raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
@@ -413,7 +443,8 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
     }
 
 
-def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str = "mermaid", rule: str | None = None) -> dict:
+def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str = "mermaid", rule: str | None = None,
+                  net: str | None = None) -> dict:
     """States stand in for classes, transitions for "uses" links, and the start marker is
     one more state. A one-word label is sent as a link from the transition to the method.
     When the state machine has any "unknown" entry, every state (and the start marker) is
@@ -423,11 +454,14 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
     rule = rule or os.environ.get("SPECTRACER_STATE_CANNOT_CONFIRM") or "all"
     if rule not in _STATE_RULES:
         raise ValueError(f"state_cannot_confirm must be one of {_STATE_RULES}, not {rule!r}")
+    net = net or os.environ.get("SPECTRACER_STATE_SAFETY_NET") or "on"
+    if net not in ("on", "off"):
+        raise ValueError(f"state_safety_net must be 'on' or 'off', not {net!r}")
     if not diagram.subject or "." not in diagram.subject:
         raise SubjectNotFound("a state diagram must name its subject in a title line, as 'title Class.field'" if notation == "plantuml" else
                               "a state diagram must name its subject in a title block, as 'title: Class.field'")
     class_name, _, field = diagram.subject.rpartition(".")
-    machines = [m for m in state_machines(package_dir)
+    machines = [m for m in state_machines(package_dir, safety_net=net)
                 if m["field"] == field and (m["class"] == class_name or m["class"].split(".")[-1] == class_name)]
     if len(machines) != 1:
         raise SubjectNotFound(f"{len(machines)} state fields in the code match {diagram.subject!r}")
@@ -448,6 +482,20 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         },
         "uncertain": {"inherits": [], "uses": machine["states"] + [START] if doubt else []},
     }
+    # Run 25: the transitions the code analysis could not vouch for (none with the safety net off) are not facts for Lean.
+    facts = machine["transitions"]
+    shaky = {(u["from"], u["to"], u["method"]) for u in machine.get("unvouched", [])}
+    if shaky:
+        if not doubt:
+            raise RuntimeError("the state machine lists unvouched transitions with no unknown entry to explain them")
+        facts = [t for t in facts if (t["from"], t["to"], t["method"]) not in shaky]
+        drawn_pairs = {tuple(t) for t in diagram.transitions} | {(START, s) for s in diagram.initial}
+        sure_pairs = {(t["from"], t["to"]) for t in facts} | {(START, s) for s in machine["initial"] if (START, s, "__init__") not in shaky}
+        # a pair with no sure transition behind it is withheld when it is drawn (so it cannot be confirmed), and kept
+        # when it is not drawn (so it is still reported as an omission, as before: the code may make it)
+        held_back = drawn_pairs - sure_pairs
+        payload["code"]["uses"] = [e for e in payload["code"]["uses"] if tuple(e) not in held_back]
+        payload["code"]["inherits"] = [[arrow(t["from"], t["to"]), t["method"]] for t in facts]
     payload["code"]["uses"] = [list(e) for e in payload["code"]["uses"]]
     said = {id(u): d for u, d in zip(machine["unknown"], doubt)}
     wrong_labels = None
@@ -462,7 +510,7 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         drawn_labels = [(label_link(l["from"], l["to"], l["label"]), l) for l in diagram.method_labels]
         could = [_could_be(l["label"], machine["unknown"]) for _, l in drawn_labels]
         payload["diagram"]["inherits"] = [link for link, _ in drawn_labels] + [state_link(s) for s in diagram.states]
-        payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in machine["transitions"]]
+        payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in facts]
                                        + [state_link(s) for s in machine["states"]])
         payload["code"]["classes"] = _unique_text(
             possible + [state_link(s)[0] for s in machine["states"] + unread] + ["state\n"]
@@ -489,6 +537,8 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         makers = made_by.get(tuple(edge), [])
         omitted.append({"edge": edge, "at": f'{makers[0]["file"]}:{makers[0]["line"]}' if makers else f'{machine["file"]}:{machine["line"]}',
                         "by": sorted({t["method"] for t in makers}) or ["__init__"]})
+        if shaky and all((edge[0], edge[1], m) in shaky for m in omitted[-1]["by"]):
+            omitted[-1]["unvouched"] = True      # Run 25: the code may make it, but only on a path the tool cannot vouch for
     result = {
         "kind": "state",
         "subject": {"class": machine["class"], "field": machine["field"], "enum": machine["enum"]},
@@ -523,6 +573,10 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         # Each "cannot confirm" label with the unknown entries that could be it. Worked out in this module: unproved Python.
         result["cannot_confirm_why"] = {"labels": why, "worked_out_by": "unproved Python (spectracer.check)"}
         result["state_cannot_confirm_rule"] = rule
+    if net == "on":             # Run 25; with "off" a result has none of these keys
+        # the rule, and what the code analysis listed as resting on logic it does not follow: no drawn arrow or label was
+        # confirmed on the strength of these
+        result["state_safety_net"] = {"rule": net, "unvouched": machine.get("unvouched", [])}
     return result
 
 

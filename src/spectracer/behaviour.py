@@ -137,6 +137,55 @@ state_machines, or the environment variable SPECTRACER_STATE_PROPERTIES:
   (see _Field); it is written to JSON as the plain first name.
   The switch has no effect when the values switch is "enum". slice_field and effects are
   unchanged: they still read one name.
+
+A safety net for state changes the analysis cannot vouch for (Run 25). The switch is the "safety_net"
+argument of state_machines, or the environment variable SPECTRACER_STATE_SAFETY_NET:
+  "off"  exactly as before Run 25;
+  "on"   (the default) no logic is followed that was not followed before; the analysis only says where a
+         state change rests on logic it does not follow, in three new kinds of "unknown" entry, each with
+         a "because" text that gives the reason and the place:
+    "setter-not-read"    a write "self.name = VALUE" where the class, or an ancestor of it in the package,
+         binds that name in its body by a def or a class (a property that Run 20 did not link), or by
+         an assignment whose value holds a call or a lambda (property(get, set), any descriptor made
+         in the class body). A property that only stores (plain getter, and a setter that is "plain",
+         or "quiet" unless the properties switch is "strict") is not odd, and nor is a default that
+         is a named state value. The write gives no transition; the state after it is any state.
+    "setattr-override"   any write to the field, when the class or an ancestor of it in the package
+         defines __setattr__. Same treatment. (In __init__, after either kind the field counts as not
+         known to be set, so no initial state is given for it.)
+    "argument-switched"  a transition recorded while following a call self.m(...) made by the method
+         under analysis, on a path decided by a parameter of m whose value that call fixes in the
+         source text. The analysis does not carry arguments into a call it follows and does not work
+         out tests of them, so it reads both branches; when the call fixes the argument, one of the two
+         branches is never taken from there, and the analysis cannot say which. The exact rule:
+         - A parameter of m (not the first) is "fixed" by a call when the call does not pass it (the
+           default applies) or passes it as a literal (None, True, False, a number, a string). A
+           parameter given any other expression is free: its value is worked out at run time, and
+           both branches stay plain facts, as for the parameters of the method under analysis
+           itself (some caller may pass any value). A call with * or ** fixes nothing.
+         - Inside the followed m, a branch (if / elif / else, while, for, match, and a followed call
+           that an "and", "or", conditional expression or comprehension may skip) whose test, loop
+           head or subject reads a fixed parameter by name is a switched branch. A state value written
+           inside a switched branch, at any depth of further followed calls, is held "in doubt".
+         - After the branch a state is held for sure only if every way through the branch ends with
+           it held for sure; if one way does not come back (return, raise, break, continue, or a
+           field test that excludes it), every state after it is in doubt, and that doubt goes back
+           to the caller with the call's result. A write reached only with states in doubt gives a
+           state in doubt.
+         - A transition is "unvouched" when every recording of it (method, from, to) was made inside a
+           switched branch or from a state in doubt; one sure recording makes it a plain fact.
+         The same is done for the initial state when __init__ follows such a call.
+  Unvouched transitions stay in "transitions" (the list is the same as with the net off unless a
+  "setter-not-read" or "setattr-override" write removed some), and are listed again under the machine's
+  "unvouched" key (present only when there are any), each with from, to, method, file, line and kind;
+  an initial state in doubt has "from" equal to the start marker. check.py does not send them to Lean
+  as facts, so a drawn one is "cannot confirm", never "confirmed".
+  What the net does not catch (nothing here is followed, so these can still give a false transition):
+  a test of anything that is not a fixed parameter read by name (a local computed from it, another
+  field, a global, a value stored from an argument in a field); an argument that is fixed in fact but
+  not written as a literal (a constant's name, an object built in the call); a property or __setattr__ inherited from a class outside the package, or
+  defined in a subclass; descriptors attached after the class body; metaclasses.
+  The switch has no effect when the values switch is "enum".
 """
 from __future__ import annotations
 
@@ -155,6 +204,8 @@ START = "[*]"
 _VALUE_MODES = ("enum", "named")
 _ENUM_MODES = ("plain", "full")
 _PROPERTY_MODES = ("off", "strict", "loose")
+_NET_MODES = ("on", "off")
+_DOUBT = "\x00?"          # Run 25: ends the name of a state that is current only if an argument has a value the analysis did not follow
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
@@ -412,6 +463,43 @@ def _property_mode(properties: str | None) -> str:
     return chosen
 
 
+def _net_mode(safety_net: str | None) -> str:
+    chosen = safety_net if safety_net is not None else (os.environ.get("SPECTRACER_STATE_SAFETY_NET") or "on")
+    if chosen not in _NET_MODES:
+        raise ValueError(f"state safety net must be one of {_NET_MODES}, not {chosen!r}")
+    return chosen
+
+
+def _sure(state: str) -> str:
+    """The name of a state, without the mark of doubt (Run 25)."""
+    return state[:-len(_DOUBT)] if state.endswith(_DOUBT) else state
+
+
+def _doubted(states) -> frozenset:
+    return frozenset(_sure(s) + _DOUBT for s in states)
+
+
+def _tidy(states) -> frozenset:
+    """A state held both ways is held for sure."""
+    return frozenset(s for s in states if not (s.endswith(_DOUBT) and _sure(s) in states))
+
+
+def _fixed_parameters(func: ast.AST, call: ast.Call) -> frozenset:
+    """Run 25. The parameters of a method whose value one call "self.m(...)" fixes in the source text:
+    a parameter the call does not pass (the default applies) or passes as a literal (None, True,
+    False, a number, a string). A parameter given any other expression is not fixed: its value is
+    worked out at run time. None are fixed when the call uses * or **, which hide what is passed."""
+    if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+        return frozenset()
+    args = func.args
+    static = any(isinstance(d, ast.Name) and d.id == "staticmethod" for d in func.decorator_list)
+    positional = (args.posonlyargs + args.args)[0 if static else 1:]
+    given: dict[str, ast.expr] = {p.arg: value for p, value in zip(positional, call.args)}
+    given.update({k.arg: k.value for k in call.keywords})
+    literal = lambda e: isinstance(e, ast.Constant) or (isinstance(e, ast.UnaryOp) and isinstance(e.operand, ast.Constant))
+    return frozenset(p.arg for p in positional + args.kwonlyargs if p.arg not in given or literal(given[p.arg]))
+
+
 def _enum_mode(enums: str | None) -> str:
     chosen = enums if enums is not None else (os.environ.get("SPECTRACER_STATE_ENUMS") or "full")
     if chosen not in _ENUM_MODES:
@@ -560,7 +648,7 @@ def _head_name(expr: ast.expr) -> ast.expr:
 
 
 def state_machines(root: str | Path, values: str | None = None, enums: str | None = None,
-                   properties: str | None = None) -> list[dict]:
+                   properties: str | None = None, safety_net: str | None = None) -> list[dict]:
     """values: "enum" for Enum members only (the behaviour before Run 18), "named" to accept
     constants, string literals and aliases of Enum members as well. None: read
     SPECTRACER_STATE_VALUES, and use "named" when it is not set.
@@ -570,8 +658,13 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
     properties: "off" to read a property and the attribute it returns as two names, as before
     Run 20; "strict" to read them as one state field; "loose" to do so and also accept a setter
     that holds statements that write nothing (see the module notes). None: read
-    SPECTRACER_STATE_PROPERTIES, and use "loose" when it is not set. Ignored when values is "enum"."""
+    SPECTRACER_STATE_PROPERTIES, and use "loose" when it is not set. Ignored when values is "enum".
+    safety_net: "on" to list, and not give as plain facts, the state changes that rest on logic the
+    analysis does not follow (an odd setter, a __setattr__ override, a path an argument can switch
+    off; Run 25, see the module notes); "off" for the reading before Run 25. None: read
+    SPECTRACER_STATE_SAFETY_NET, and use "on" when it is not set. Ignored when values is "enum"."""
     wide = _value_mode(values) == "named"
+    net_on = _net_mode(safety_net) == "on" and wide
     full_enums = _enum_mode(enums) == "full" and wide
     property_mode = _property_mode(properties) if wide else "off"
     facts, files = _load(root)
@@ -761,6 +854,8 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                     class_consts.get(ancestor, {}).pop(name, None)
 
     machines = []
+    where = {other_id: (g, other) for g, other_id, other in _classes(files)} if net_on else {}      # Run 25
+    module_bound: dict[str, dict[str, int]] = {}
     for f, cid, node in _classes(files):
         if cid in enum_ids:
             continue
@@ -828,6 +923,67 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                     for prop in [p for p in links if p in class_bound.get(other_id, {})]:
                         del links[prop]
         behind = {link["attribute"]: prop for prop, link in links.items()}     # attribute -> its property
+
+        def oddly_bound(g, other_id: str, other: ast.ClassDef, name: str) -> int | None:
+            """Run 25. The line where the body of a class binds name to something that may be a descriptor,
+            so that a write "self.name = v" may not simply store v: a def or a class of that name (a
+            property the Run 20 rules did not link), or an assignment whose value holds a call or a lambda
+            (property(get, set), any descriptor object). None when the class does not bind the name so,
+            or makes it a property that only stores."""
+            count = class_bound.get(other_id, {}).get(name, 0)
+            if not count:
+                return None
+            defs = [s for s in other.body if isinstance(s, (*_FUNC, ast.ClassDef)) and s.name == name]
+            if len(defs) == 2 and count == 2:
+                if g["module"] not in module_bound:
+                    module_bound[g["module"]] = _scope_bindings(g["tree"].body)
+                attribute = _plain_getter(defs[0])
+                if attribute is not None and attribute != name and attribute not in class_bound[other_id] \
+                        and "property" not in class_bound[other_id] and "property" not in module_bound[g["module"]] \
+                        and _setter_kind(defs[1], name, attribute, property_mode != "strict") in ("plain", "quiet"):
+                    return None
+            if defs:
+                return defs[0].lineno
+            todo: list[ast.AST] = list(other.body)
+            lines = []
+            while todo:                          # assignments anywhere in the class body, not inside its functions and classes
+                stmt = todo.pop()
+                if isinstance(stmt, (*_FUNC, ast.ClassDef, ast.Lambda)):
+                    continue
+                todo += list(ast.iter_child_nodes(stmt))
+                if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and stmt.value is not None:
+                    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                    if any(isinstance(n, ast.Name) and n.id == name for target in targets for n in ast.walk(target)) \
+                            and any(isinstance(n, (ast.Call, ast.Lambda)) for n in ast.walk(stmt.value)) \
+                            and not named_value(stmt.value, True, g, other_id, frozenset(), frozenset()):
+                        lines.append(stmt.lineno)
+            return min(lines) if lines else None
+
+        def unread(names) -> dict[str, tuple[str, str]] | None:
+            """Run 25. None with the safety net off. Else, for each name of a field that a write
+            "self.name = value" may not simply store: name -> (kind of the unknown entry, the reason)."""
+            if not net_on:
+                return None
+            chain = [cid] + ancestors(cid)
+            for other_id in chain:
+                if other_id in where and "__setattr__" in class_bound.get(other_id, {}):
+                    g, other = where[other_id]
+                    line = next((s.lineno for s in other.body if isinstance(s, _FUNC) and s.name == "__setattr__"), other.lineno)
+                    why = (f"{other_id} defines __setattr__ ({g['rel']}:{line}): every write to a field of the object "
+                           f"passes through it, and the tool does not read what it does with the value")
+                    return {name: ("setattr-override", why) for name in names}
+            out: dict[str, tuple[str, str]] = {}
+            for name in sorted(names):
+                for other_id in chain:
+                    if other_id not in where or (other_id == cid and name in links):
+                        continue                 # a linked property: read by the Run 20 rules
+                    g, other = where[other_id]
+                    line = oddly_bound(g, other_id, other, name)
+                    if line is not None:
+                        out[name] = ("setter-not-read", f"{name} is bound in the body of {other_id} ({g['rel']}:{line}) by a def or by a call: "
+                                                        f"a write to it may pass through a setter the tool does not read")
+                        break
+            return out
         spelt: dict[str, set[str]] = {}          # linked property -> the names its state values are written under
         by_field: dict[str, set[str]] = {}
         by_value: dict[str, list[tuple]] = {}    # field -> (kind, value, method or None) for each write of a named value that is not an Enum member
@@ -889,7 +1045,8 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
 
             default = defaults.get(field)        # a default that is not a member of this Enum counts as no default
             found.append((shown, _analyse(f, cid, node, own_methods, shown, enum_id, members[enum_id], state_of,
-                                          default[1] if default and default[0] == enum_id else None, wide, names, guarded)))
+                                          default[1] if default and default[0] == enum_id else None, wide, names, guarded,
+                                          unread(names or {field}))))
             if enum_id in doubt_at:              # members that could not be read: said, not guessed
                 listed = found[-1][1]["unknown"]
                 listed += [dict(entry) for entry in doubt_at[enum_id]]
@@ -907,7 +1064,7 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                 continue            # strings mixed with integers, a single value, or nothing written after construction
             shown, names, guarded, own_methods = linked(field)
             found.append((shown, _value_machine(f, cid, node, own_methods, shown, writes[0][0], named_value, defaults.get(field),
-                                                names, guarded)))
+                                                names, guarded, unread(names or {field}))))
 
         for field, machine in found:
             if isinstance(field, _Field):
@@ -944,13 +1101,15 @@ class _Ctx:
         self.returns: set[str] = set()
         self.raised: set[str] = set()
         self.loop: set[str] = set()
+        self.params: frozenset = frozenset()     # Run 25: the parameters whose value the call being followed fixes
+        self.depth = 0                           # Run 25: how many tests of such names enclose the statement being read
 
 
 def _exits(stmts: list[ast.stmt]) -> bool:
     return bool(stmts) and isinstance(stmts[-1], (ast.Raise, ast.Return, ast.Continue, ast.Break))
 
 
-def _value_machine(f, cid, node, methods, field, kind, named_value, default, all_names=None, guarded=frozenset()) -> dict:
+def _value_machine(f, cid, node, methods, field, kind, named_value, default, all_names=None, guarded=frozenset(), net=None) -> dict:
     """The state machine of a field that holds strings or integer constants, not Enum members.
     Its states: every such value the class writes to the field or tests it against, in source order.
     all_names, guarded: the "names" and "guarded" of _analyse (Run 20)."""
@@ -1009,28 +1168,75 @@ def _value_machine(f, cid, node, methods, field, kind, named_value, default, all
 
     label = "string values" if kind == "str" else "integer constants"
     machine = _analyse(f, cid, node, methods, field, label, list(names.values()), state_of,
-                       names[default[1]] if default else None, True, every if len(every) > 1 else None, guarded)
+                       names[default[1]] if default else None, True, every if len(every) > 1 else None, guarded, net)
     machine["values"] = {"kind": kind, "tested_in_class": tested,
                          "names": {names[key]: entry for key, entry in seen.items()},
                          "not_plain_words": [n for n in names.values() if not _PLAIN.match(n)]}
     return machine
 
 
-def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, wide=False, names=None, guarded=frozenset()) -> dict:
+def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, wide=False, names=None, guarded=frozenset(),
+             net=None) -> dict:
     """names (Run 20): every name of the field, when a property and the attribute behind it are one
     field; None for a field with one name. guarded: those of the names a write to which is not a
-    plain write (a property with no setter, or with a setter that is more than one assignment)."""
+    plain write (a property with no setter, or with a setter that is more than one assignment).
+    net (Run 25): None with the safety net off; else the names of the field a write to which may not
+    simply store the value, each with (kind of unknown entry, reason). See the module notes."""
     ALL = frozenset(states)
     rel = f["rel"]
     transitions: dict[tuple[str, str, str], int] = {}
     unknown: list[dict] = []
     every = names or frozenset({field})
     writers = _writers(methods, field, wide, names)
+    net_on = net is not None
+    odd = net or {}
+    solid: set[tuple[str, str, str]] = set()                 # Run 25: transitions recorded at least once with no doubt
+    doubtful: dict[tuple[str, str, str], tuple] = {}         # Run 25: transition -> (the write, the reason), first doubtful recording
+    why: list = [None]                                       # Run 25: the latest reason for doubt met: (kind, text, line)
+    events = [0]                                             # Run 25: counts the doubtful things met so far
 
-    def note(kind: str, method: str | None, stmt: ast.AST) -> None:
+    def note(kind: str, method: str | None, stmt: ast.AST, because: str | None = None) -> None:
         entry = {"kind": kind, "method": method, "text": ast.unparse(stmt)[:100], "file": rel, "line": stmt.lineno}
+        if because is not None:
+            entry["because"] = because
         if entry not in unknown:
             unknown.append(entry)
+
+    def switch(expr: ast.AST | None, ctx: _Ctx) -> str | None:
+        """Run 25. The first name in expr that is a parameter fixed by the call being followed, if any."""
+        if not ctx.params or expr is None:
+            return None
+        return next((n.id for n in ast.walk(expr) if isinstance(n, ast.Name) and n.id in ctx.params), None)
+
+    def enter(name: str, test: ast.AST, ctx: _Ctx) -> None:
+        ctx.depth += 1
+        events[0] += 1
+        why[0] = ("argument-switched", f"reached while following the call self.{ctx.stack[-1]}(...), on a path chosen by a test of its "
+                                       f"parameter {name!r} ({ast.unparse(test)[:60]!r}, {rel}:{test.lineno}); the call fixes that "
+                                       f"parameter (not passed, or passed as a literal) and the tool does not work out the test, so it "
+                                       f"cannot say which way the path goes", test.lineno)
+
+    def any_state(cur: frozenset, ctx: _Ctx) -> frozenset:
+        """The states after a write that could not be read."""
+        if net_on and (ctx.depth or (cur and all(s.endswith(_DOUBT) for s in cur))):
+            return _doubted(ALL)
+        return ALL
+
+    def switched(outs: list, ctx: _Ctx) -> frozenset | None:
+        """Run 25. The states after a statement whose branches an argument chooses between: a state is
+        held for sure only when every branch ends with it held for sure; when a branch does not come
+        back at all (it returns, raises, or cannot be entered), nothing after it is sure."""
+        kept = [o for o in outs if o is not None]
+        if not kept:
+            return None
+        union = _tidy(frozenset().union(*kept))
+        if len(kept) < len(outs):
+            result = _doubted(union)
+        else:
+            result = frozenset(s if not s.endswith(_DOUBT) and all(s in o for o in kept) else _sure(s) + _DOUBT for s in union)
+        if any(s.endswith(_DOUBT) for s in result):
+            events[0] += 1
+        return result
 
     def cond(test: ast.expr, cur: frozenset) -> tuple[frozenset, frozenset]:
         if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
@@ -1060,32 +1266,42 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
                     named = [state_of(e) for e in right.elts]
                     chosen = set(named) if all(named) else None
                 if chosen is not None:
-                    inside, outside = cur & chosen, cur - chosen
+                    inside = frozenset(s for s in cur if _sure(s) in chosen)       # _sure changes nothing with the safety net off
+                    outside = cur - inside
                     return (outside, inside) if isinstance(op, (ast.IsNot, ast.NotEq, ast.NotIn)) else (inside, outside)
         return cur, cur
 
     def join(*outs: frozenset | None) -> frozenset | None:
         kept = [o for o in outs if o is not None]
-        return frozenset().union(*kept) if kept else None
+        return _tidy(frozenset().union(*kept)) if kept else None
 
     def inline(name: str, cur: frozenset, ctx: _Ctx, at: ast.AST) -> frozenset | None:
         if name in ctx.stack or len(ctx.stack) > 8:
             note("recursion", ctx.method, at)
-            return ALL
+            return any_state(cur, ctx)
         sub = _Ctx(ctx.method, ctx.record, ctx.stack + (name,))
+        if net_on:
+            sub.params, sub.depth = (_fixed_parameters(methods[name], at) if isinstance(at, ast.Call) else frozenset()), ctx.depth
         out = run(methods[name].body, cur, sub)
         ctx.raised |= sub.raised
-        result = (out or frozenset()) | sub.returns
+        result = _tidy((out or frozenset()) | sub.returns)
         return frozenset(result) if result else None
 
     def after_calls(node: ast.AST | None, cur: frozenset, ctx: _Ctx) -> frozenset | None:
         if node is None:
             return cur
-        for sub in ast.walk(node):
-            if isinstance(sub, ast.Call) and _self_attr(sub.func) in writers:
-                cur = inline(sub.func.attr, cur, ctx, sub)
-                if cur is None:
-                    return None
+        calls = [sub for sub in ast.walk(node) if isinstance(sub, ast.Call) and _self_attr(sub.func) in writers]
+        # Run 25: a call that an "and", "or", conditional expression or comprehension may skip, in an expression that reads an argument
+        name = switch(node, ctx) if calls and any(isinstance(sub, (ast.BoolOp, ast.IfExp, ast.comprehension)) for sub in ast.walk(node)) else None
+        if name:
+            enter(name, node, ctx)
+        for sub in calls:
+            cur = inline(sub.func.attr, cur, ctx, sub)
+            if cur is None:
+                break
+        if name:
+            ctx.depth -= 1
+            cur = _doubted(cur) if cur else cur
         return cur
 
     def targets_in(stmts: list[ast.stmt]) -> frozenset:
@@ -1093,7 +1309,7 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
         for stmt in stmts:
             for target, value, _ in _stores(stmt):
                 if _self_attr(target) in every:
-                    if state_of(value) is None or _self_attr(target) in guarded:
+                    if state_of(value) is None or _self_attr(target) in guarded or _self_attr(target) in odd:
                         return ALL
                     found.add(state_of(value))
             for sub in ast.walk(stmt):
@@ -1111,22 +1327,39 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
                 named = sub.args[1].value if len(sub.args) > 1 and isinstance(sub.args[1], ast.Constant) else None
                 if named is None or named in every:
                     note("setattr", ctx.method, stmt)
-                    cur = ALL
+                    cur = any_state(cur, ctx)
         for target, value, _ in _stores(stmt):
             if _self_attr(target) not in every:
                 continue
             new = state_of(value)
             if _self_attr(target) in guarded:     # through a property whose setter is not one plain assignment, or is missing
                 note("property-write", ctx.method, stmt)
-                cur = ALL
+                cur = any_state(cur, ctx)
+            elif _self_attr(target) in odd:       # Run 25: through a setter or a __setattr__ that is not read
+                kind, because = odd[_self_attr(target)]
+                note(kind, ctx.method, stmt, because)
+                if not ctx.record:                # while reading __init__: what the field holds after it is not known
+                    cur = _doubted({_UNSET}) if any_state(cur, ctx) != ALL else frozenset({_UNSET})
+                else:
+                    cur = any_state(cur, ctx)
             elif new is None:
                 note("write", ctx.method, stmt)
-                cur = ALL
+                cur = any_state(cur, ctx)
             else:
+                risky = net_on and ctx.depth > 0
                 if ctx.record:
                     for old in sorted(cur):
-                        transitions.setdefault((old, new, ctx.method), stmt.lineno)
-                cur = frozenset({new})
+                        key = (_sure(old), new, ctx.method)
+                        transitions.setdefault(key, stmt.lineno)
+                        if risky or old.endswith(_DOUBT):
+                            doubtful.setdefault(key, (stmt, why[0]))
+                        else:
+                            solid.add(key)
+                if risky or (net_on and cur and all(old.endswith(_DOUBT) for old in cur)):
+                    events[0] += 1
+                    cur = _doubted({new})
+                else:
+                    cur = frozenset({new})
         return cur
 
     def run(stmts: list[ast.stmt], cur: frozenset | None, ctx: _Ctx) -> frozenset | None:
@@ -1136,30 +1369,49 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
             if isinstance(stmt, (*_FUNC, ast.ClassDef)):
                 if any(_self_attr(t) in every for t, _, _ in _stores(stmt)):
                     note("nested-write", ctx.method, stmt)
-                    cur = ALL
+                    cur = any_state(cur, ctx)
             elif isinstance(stmt, ast.If):
                 cur = after_calls(stmt.test, cur, ctx)
                 if cur is None:
                     return None
                 true, false = cond(stmt.test, cur)
-                cur = join(run(stmt.body, true, ctx), run(stmt.orelse, false, ctx) if stmt.orelse else (false or None))
+                name = switch(stmt.test, ctx)
+                if name:                          # Run 25: an argument chooses the branch
+                    enter(name, stmt.test, ctx)
+                    outs = [run(stmt.body, true, ctx), run(stmt.orelse, false, ctx) if stmt.orelse else (false or None)]
+                    ctx.depth -= 1
+                    cur = switched(outs, ctx)
+                else:
+                    cur = join(run(stmt.body, true, ctx), run(stmt.orelse, false, ctx) if stmt.orelse else (false or None))
             elif isinstance(stmt, _LOOPS):
-                entry = after_calls(getattr(stmt, "test", None) or getattr(stmt, "iter", None), cur, ctx)
+                head = getattr(stmt, "test", None) or getattr(stmt, "iter", None)
+                entry = after_calls(head, cur, ctx)
                 if entry is None:
                     return None
+                name, before = switch(head, ctx), events[0]
+                if name:                          # Run 25: an argument decides whether, or how often, the body runs
+                    enter(name, head, ctx)
                 saved, ctx.loop = ctx.loop, set()
                 while True:
                     out = run(stmt.body, entry, ctx)
-                    grown = entry | (out or frozenset()) | ctx.loop
+                    grown = _tidy(entry | (out or frozenset()) | ctx.loop)
                     if grown == entry:
                         break
                     entry = frozenset(grown)
                 ctx.loop = saved
+                if name:
+                    ctx.depth -= 1
                 cur = join(entry, run(stmt.orelse, entry, ctx) if stmt.orelse else None)
+                if name and cur and events[0] != before + 1:      # something doubtful happened in the body
+                    cur = _doubted(cur)
             elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
                 saved, ctx.raised = ctx.raised, set()
+                before = events[0]
                 body_out = run(stmt.body, cur, ctx)
-                middle = frozenset(cur | targets_in(stmt.body) | ctx.raised)
+                written = targets_in(stmt.body)
+                if net_on and (ctx.depth or events[0] != before):      # Run 25: a write in the body may be one in doubt
+                    written = _doubted(written)
+                middle = _tidy(frozenset(cur | written | ctx.raised))
                 outs = [run(stmt.orelse, body_out, ctx) if stmt.orelse else body_out]
                 outs += [run(handler.body, middle, ctx) for handler in stmt.handlers]
                 ctx.raised |= saved
@@ -1170,16 +1422,23 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
             elif isinstance(stmt, (ast.With, ast.AsyncWith)):
                 cur = run(stmt.body, cur, ctx)
             elif isinstance(stmt, ast.Match):
-                cur = join(cur, *[run(case.body, cur, ctx) for case in stmt.cases])
+                name = switch(stmt.subject, ctx) or next((n for n in (switch(case.guard, ctx) for case in stmt.cases) if n), None)
+                if name:                          # Run 25: an argument chooses the case
+                    enter(name, stmt.subject, ctx)
+                    outs = [cur] + [run(case.body, cur, ctx) for case in stmt.cases]
+                    ctx.depth -= 1
+                    cur = switched(outs, ctx)
+                else:
+                    cur = join(cur, *[run(case.body, cur, ctx) for case in stmt.cases])
             elif isinstance(stmt, ast.Return):
                 cur = after_calls(stmt.value, cur, ctx)
-                ctx.returns |= cur or set()
+                ctx.returns |= (_doubted(cur) if ctx.depth else cur) if cur else set()
                 return None
             elif isinstance(stmt, ast.Raise):
-                ctx.raised |= cur
+                ctx.raised |= _doubted(cur) if ctx.depth else cur
                 return None
             elif isinstance(stmt, (ast.Break, ast.Continue)):
-                ctx.loop |= cur
+                ctx.loop |= _doubted(cur) if ctx.depth else cur
                 return None
             else:
                 cur = simple(stmt, cur, ctx)
@@ -1195,20 +1454,43 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
     start = frozenset({default}) if default else frozenset({_UNSET})
     if "__init__" in methods:
         ctx = _Ctx("__init__", False)
+        why[0] = None
         out = run(methods["__init__"].body, start, ctx)
-        start = frozenset((out or frozenset()) | ctx.returns)
+        start = _tidy(frozenset((out or frozenset()) | ctx.returns))
+    in_doubt = [_sure(s) for s in start if s.endswith(_DOUBT) and _sure(s) != _UNSET]      # Run 25; always empty with the safety net off
+    start = frozenset(_sure(s) for s in start)
     initial = sorted(start - {_UNSET}, key=states.index)
     if _UNSET in start or not start:
         unknown.append({"kind": "initial", "method": "__init__" if "__init__" in methods else None,
                         "text": f"{field} may not be set when the object is created", "file": rel, "line": node.lineno})
 
-    return {
+    machine = {
         "class": cid, "field": field, "enum": enum_id, "file": rel, "line": node.lineno,
         "states": list(states), "initial": initial,
         "transitions": [{"from": a, "to": b, "method": m, "file": rel, "line": line}
                         for (a, b, m), line in sorted(transitions.items(), key=lambda kv: (states.index(kv[0][0]), states.index(kv[0][1]), kv[0][2]))],
         "unknown": unknown,
     }
+    if not net_on:
+        return machine
+    # Run 25. The transitions (and initial states) every recording of which was in doubt: still listed above, and listed
+    # again here, so that the check does not give them as facts. Each has an unknown entry that says why.
+    unvouched = []
+    for s in sorted(in_doubt, key=states.index):
+        kind, because, line = why[0]
+        unvouched.append({"from": START, "to": s, "method": "__init__", "file": rel, "line": line, "kind": kind})
+        entry = {"kind": kind, "method": "__init__", "text": f"{field} may or may not start as {s}", "file": rel, "line": line, "because": because}
+        if entry not in unknown:
+            unknown.append(entry)
+    for (a, b, m), (stmt, reason) in sorted(doubtful.items(), key=lambda kv: (states.index(kv[0][0]), states.index(kv[0][1]), kv[0][2])):
+        if (a, b, m) in solid:
+            continue
+        because = reason[1]
+        unvouched.append({"from": a, "to": b, "method": m, "file": rel, "line": transitions[(a, b, m)], "kind": "argument-switched"})
+        note("argument-switched", m, stmt, because)
+    if unvouched:
+        machine["unvouched"] = unvouched
+    return machine
 
 
 def slice_field(root: str | Path, class_name: str, field: str) -> dict:
