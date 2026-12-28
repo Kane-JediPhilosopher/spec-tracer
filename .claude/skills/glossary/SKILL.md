@@ -23,6 +23,15 @@ The glossary is the last thing in the reply. Nothing is written to a file for it
 
 The bar is "esoteric": a capable Python engineer from outside formal methods would likely not know the term, or would know the word but not the meaning it has here. Refinement, soundness, shallow embedding and reflexion model qualify. So do niche tool names the reply relies on. Ordinary engineering words such as parser, test suite, CI or enum do not.
 
+Tuned on 2026-12-28 after the user's feedback:
+
+- The user knows common computer-science and software vocabulary: commit, push, dependency, parser, property, attribute, field, literal, call, branch, enum. Do not spend glossary entries on these.
+- This list is a guess and will keep being corrected; do not treat it as complete. The user often knows a concept without the short name for it: they knew get() and set() methods well but had not met the word "setter" (corrected by the user on 2026-12-28). So when a name is shorthand for a familiar idea, tie it to that idea in the parentheses: "setter (the set() method of a property)". When unsure whether a word is known, add the few words in parentheses; it costs little.
+- When the user says a term was unfamiliar, or that one was too obvious to define, record it here so the list improves.
+- What needs defining is this project's own coinage and niche terms: "state field", "safety net", "look-ahead", "unknown entry", "cannot confirm", "unvouched", "pre-flight", "fact graph", "hard rule", "bar", run numbers used as names, and formal-methods or static-analysis terms. The user said they could only infer what "state field" meant.
+- Define a new term where it first appears, in parentheses right after it, in a few plain words: "the state field (the one attribute that holds an object's current state, such as `self.status`)". The end-of-reply glossary then repeats only the terms the reply leans on most; the parentheses come first.
+- A sentence can be confusing even when every word in it is known. "A property and the field behind it count as two names" confused the user. When a sentence describes a relationship between code elements, show it with a two- or three-line code example instead of compressing it into one abstract sentence.
+
 - Keep it brief: usually one to five entries, one sentence each. If more than five terms qualify, the reply itself is probably too dense; simplify the wording first, then define what remains.
 - Define what the term means in this project's context, in everyday words. Do not define a term using another undefined esoteric term.
 - A term defined in an earlier reply of this conversation does not need repeating, unless this reply hinges on it or it was last defined long ago.

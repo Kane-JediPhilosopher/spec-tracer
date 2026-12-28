@@ -377,3 +377,21 @@ Review 2026-12-28 (Claude, at the user's request): which known faults determinis
 - Unusual code to flag, not solve: computed names, `__setattr__` overrides, `property(get, set)` with a setter that does not store, untyped receivers.
 - Own logic or wording, no library helps: 14 (done by Run 24), 17, 18, 19; 10 is a chosen limit.
 - Proposal: Run 27 takes this route. The state side asks mypy what an object or attribute is before falling back to shape matching, and whatever mypy answers "Any" is listed as unknown. One shared, guarded file reader for all modules. Linters such as pylint and ruff report style findings and offer no facts to build on; the useful libraries are the type checker and the compiler's own tables.
+
+Further diagram types (2026-12-28).
+Decided by the user:
+- Communication, activity and component diagrams are to be checked, after sequence diagrams.
+- The UML types that cannot be checked against code (such as use case diagrams) are to be drafted by the LLM and labelled as unconfirmed or similar. Purpose: LLM suggestions for analysing the specs and intent, beside the deterministic checks.
+- Timing against the independent test: "keep this off the list, or optional". Claude's reading, to be confirmed by the user: the new diagram types are not part of the independent test, or only as an optional extra.
+- Notation: PlantUML for communication and component diagrams; Mermaid flowcharts accepted for activity diagrams.
+- Truth for these types rests mostly on planted faults and our own fixtures.
+Defaults proposed by Claude (provisional until the user accepts them):
+- PlantUML is the notation every supported type must work in; Mermaid is kept wherever it has an equivalent form.
+- Communication diagrams come after sequence diagrams and reuse their facts.
+- Run-time evidence ("seen in a run") is optional, off by default, shown as its own label, and never changes a verdict.
+- Activity diagrams: one method per diagram; only calls and branches are matched, in order; calls are not followed into other methods.
+- Free text in a box or on a branch is "cannot confirm"; only names of real methods and attributes are checked. An LLM reading of the text may be shown, labelled as a suggestion.
+- Components: a top-level folder of the package is a component by default; an optional TOML file can map modules to components.
+- LLM-drafted diagrams of unchecked types: labelled "LLM draft, not checked", kept apart from checked diagrams, never counted in any conformance figure, each with the files or spec items it was drawn from.
+- Correction 2026-12-28: the line above on timing misread the user. Their answer was about timing diagrams: those are an optional extra (User). When the new diagram types fall relative to the independent test is still open; Claude's proposal: after it.
+- Accepted by the user on 2026-12-28 ("All approved"): all the defaults proposed above for the further diagram types; the new diagram types come after the independent test; look-ahead is to be built on our own version with the Run 28 repair, astroid left out.

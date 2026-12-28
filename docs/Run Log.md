@@ -12,6 +12,71 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-28 — Run 29: run-time recorder (state changes seen while code runs)
+
+**Change under test:** a new, separate module that records, while a program runs, each real change of a chosen class's state field: from which value, to which value, in which method. Built on `sys.monitoring` from the standard library. It adds a fourth kind of evidence, "seen in a run"; it changes no check result and no verdict. Approved by the user on 2026-12-28 (moved earlier in the order). Baseline: commit 6cac697. Starts when Run 25 hands back.
+
+**Bar (written 2026-12-28, before the work):**
+- Nothing existing changes: every output of the check and report commands is byte-identical with and without the new module.
+- Fixtures of our own, run under the recorder: every transition that the fixture's script performs is recorded with the right from-value, to-value and method; nothing is recorded that did not happen.
+- Wording, checked by tests: a recorded transition is labelled "seen in a run", never "confirmed" or "proved"; a transition not recorded is labelled "not seen", never "not found" or "impossible".
+- A comparison helper lists, for one state diagram: drawn transitions seen in a run, drawn but not seen, and seen but not drawn. It is a listing only and feeds nothing to Lean.
+- Run only on our own fixtures. No third-party code under `.external` is executed.
+- Overhead on a fixture loop reported (time with and without the recorder). No pass mark.
+- The new module is drawn in `docs/diagrams`. No test deleted. Full suite passes.
+
+**Results (2026-12-28; built by one background agent in its own worktree, cut off once by a machine restart and resumed; patch `.external/patches/run29.patch`; raw outputs in `.external/run29`):**
+- New `src/spectracer/recorder.py`, standard library only, on `sys.monitoring`; `record(cls, field)` gives the transitions seen (from, to, method, count, plus where the write was made and called from); `compare(diagram_text, seen)` lists drawn and seen in a run, drawn and not seen, seen and not drawn. No command-line entry (it was optional).
+- Nothing existing changes: 7 fixture pairs, check and report, with and without the module: 28 files identical. No existing source module or test edited.
+- `tests/test_recorder.py`: 35 tests on our own fixture (`tests/fixtures/recorded`): every transition performed is recorded with the right values and method, nothing extra; property setter, subclass method, exception, a second monitoring tool running beside it.
+- Wording: "confirmed", "proved", "not found", "impossible" appear in no output; "seen in a run" and "not seen" do.
+- Overhead: a loop of 200,000 passes with one write each takes 0.015 s without the recorder and about 1.0 s with it (about 68 times; about 5 microseconds added per write). A loop that never writes the field: 0.009 s against 0.011 s.
+- Full suite in the worktree: 743 tests pass (467 s). In the main folder (Claude): patch applies cleanly beside Run 25; `test_recorder.py` passes (35 tests).
+
+**Verdict:** bar met.
+
+**Notes:**
+- Not seen by the recorder: `setattr`, writes through `__dict__`, `object.__setattr__` (so frozen dataclasses), `del`, writes from C code. A property and the attribute behind it are two names to it. With threads, a "to" value can be a later one. Tested on CPython 3.12.3 only.
+- A same-value write is recorded as X to X, as the state check does, except through a property (the setter may keep the old value).
+- The agent also regenerated two `.report.md` files in `docs/diagrams`, because they embed the diagrams it changed.
+
+**Added 2026-12-28, later:** full suite in the main folder with Runs 24, 25, 26 and 29 together: 743 tests pass (677 + 31 for Run 25 + 35 for Run 29), 449 s. This also closes the note under Run 25 that the suite had not been rerun in the main folder.
+
+---
+
+## 2026-12-28 — Run 28: bake-off for look-ahead (our own small version against astroid and beniget)
+
+**What is measured:** no change to the tool. Three candidates for following a value across lines and calls are tried on the same task set: a small bounded prototype of our own (constant and default arguments followed through calls, to a fixed depth), astroid's inference, and beniget's definition-and-use chains. Approved by the user on 2026-12-28, to run beside Run 25. Tool version: commit 6cac697.
+
+**Bar (written 2026-12-28, before the work):**
+- Task set fixed before any candidate is run, with the expected answer for each case written by hand: at least 20 small cases. They cover a path switched off by a constant argument, by a default value, through two levels of calls, a class kept in an attribute and then called, a value returned by a helper, a setter body acting as a guard, and at least 6 cases where the only right answer is "cannot tell" (a value from input, from a loop, from a computed name, from outside the package).
+- Real code, parsed only: the two impossible transitions of rq `RQScheduler._status` (Run 20), and the 94 "class kept in an attribute, then called" places of Run 26 (a sample of 20, expected answers written by hand first).
+- Reported per candidate: right answers; "cannot tell"; confident wrong answers, each one listed; time and peak memory on rq and pyparsing; what it adds as a dependency (packages, licence, supported Python versions, date of last release).
+- Rule for the recommendation, fixed now: a candidate with any confident wrong answer on the task set is not recommended as it stands. Between the rest, a library is recommended over our own version only if it gets at least 3 more cases right; otherwise our own, to avoid the dependency.
+- Candidates are installed in their own environment under `.external/run28`, not in the project's. No source file of the tool changes. Third-party code is parsed, never imported or run.
+
+**Results (2026-12-28; one background agent; raw files in `.external/run28`; no tracked file changed):**
+- Task set: 38 small cases (16 "cannot tell" by design) and 22 real-code cases (2 rq transitions; 20 of the 94 places, seed 28), fixed with hand-written answers before any candidate ran. Deviation: five "cannot tell" cases were tightened in wording before any adapter existed; expected answers unchanged (`fixed_at.txt`).
+
+| Candidate | Small: right | cannot tell | confident wrong | Real: right | cannot tell | confident wrong |
+|---|---|---|---|---|---|---|
+| Own prototype (standard library only) | 37 | 1 | 0 | 15 | 7 | 0 |
+| astroid 4.4.2 | 37 | 0 | 1 | 21 | 0 | 1 |
+| beniget 0.5.1 (with gast 0.7.0) | 37 | 1 | 0 | 15 | 7 | 0 |
+
+- All three answer "never runs" for both impossible rq transitions.
+- astroid's two confident wrong answers: a call with `**` unpacking, where it silently takes the default (a one-line guard removes it); a class built at run time by a decorator in transitions (no guard found).
+- beniget equals our own on every case; it follows names inside one module only.
+- Time and peak memory, rq then pyparsing: own 2.0 s, 34 MB and 2.4 s, 33 MB; beniget 3.4 s, 52 MB and 3.6 s, 44 MB; astroid 7.2 s, 110 MB and 4.3 s, 69 MB.
+- Dependencies: astroid, 1 package, LGPL-2.1-or-later, Python 3.11 and later (the project declares 3.10 and later), released 2026-12-19. beniget, 2 packages, BSD 3-Clause, released 2026-11-11.
+- Outside the task set, judged by the agent after seeing the answers (so weaker evidence): our own prototype and beniget gave wrong "never runs" answers on rq (8 answers) because the shared code read `x = []` as a constant though the list is filled later; a repair (list and set literals not read as constants; a target outside the followed function gives "cannot tell") removes them with task-set scores unchanged. astroid gave 4 wrong "never runs" answers from its own inference (an `errno` comparison, a platform test with `hasattr`, a flag read as fixed) and 2 more from the `**` fallback.
+
+**Verdict against the fixed rule:** astroid is not recommended as it stands (confident wrong answers on the task set), although it gets 6 more real cases right than our own. beniget gets 0 more right, below the margin of 3. Recommended: our own version, and only with the repair.
+
+**Notes:** the agent wrote the expected answers, our own candidate and all three adapters, and read the real code before designing our candidate; that favours it. The adapters hold a good deal of the agent's own code around each library. The real sample is 20 of 94, with 4 of the 20 the same attribute. Our prototype follows calls inside one module only, with no inherited methods, to depth 2. The measurement shows that a wrong "never runs" is the dangerous answer for look-ahead: it would let the tool call a real transition impossible.
+
+---
+
 ## 2026-12-28 — Run 27: the check itself reads or names the code it used to skip (faults 6, 7, 8, 9, 11)
 
 **Change under test:** the finding done by the pre-flight pass (Run 26) is put to use inside the check. Classes inside functions, classes under a module-level `if`/`try` (state side) and the two unusual Enum forms are read; a class kept in an attribute and then called, and a lookup by a computed name, are listed as unknown where they are not already. Each behind a switch, on by default. Asked for by the user on 2026-12-28 ("solved using a grep or find function"). Baseline: the main folder after Runs 24 to 26. Starts only after Runs 25 and 26 are back, because it touches the same files as Run 25.
@@ -29,7 +94,31 @@ Each run is one dated section with:
 - mypy's readings stay labelled unproved and pass through the existing guards of Runs 11 and 22; with mypy not installed the state side behaves as the baseline.
 - One switch for the route as a whole, on by default; off byte-identical to the baseline.
 
-**Results:** pending (not started; waits for Run 25).
+**Results (2026-12-28; built by one background agent in its own worktree, cut off once by a machine restart and resumed; patch `.external/patches/run27.patch`; raw outputs in `.external/run27`, first `cost.txt`, `compare.txt`, `seeded.txt`):**
+- Switch: `SPECTRACER_STATE_TYPES` (`on` default, `off`). New `src/spectracer/reader.py`, the one guarded file reader for `extract`, `modules`, `hiding`, `behaviour`, `mypy_facts` and `summary`. `tests/test_types.py` (44 tests), fixtures `typed` and `typed_broken`.
+- Deviation from the accepted route: mypy is asked on the state side only for the receiver of an outside write (fault 16). Enum forms, classes under `if`/`try` and classes inside functions are done by plain reading, not through mypy.
+
+| Bar item | Result |
+|---|---|
+| 6, classes inside functions | Met. The six html5lib classes are in the facts (html5lib 56 to 96 classes) |
+| 7, class kept in an attribute then called | Met. Typed gives the link; untyped gives an unknown entry, never a link |
+| 8, state fields under `if`/`try` | Met. anyio `Runner._state` gets its machine |
+| 9, `getattr` | Met. Constant name read as the attribute; computed name gives an unknown entry |
+| 11, Enum forms | Met. A fixture arrow that was falsely confirmed with the switch off is "not found" with it on |
+| 12, unreadable file | Met. Named in the result and report, the rest is read; mopidy is now read apart from one file |
+| 15, `@x.setter` and `super(Class, self)` | Partly met. Setter entries gone (55 across the projects); for `super` only the `__init__` call was silenced, other `super().m()` calls stay listed |
+| 16, typed outside writes | Met. rq 8 and pybreaker 3 set aside, labelled "mypy (unproved)", read by hand by the agent |
+| Hard rule, fixtures and the Run 10 seeded changes | Met. No false link confirmed in 27 cases, both sources, switch on and off |
+| Switch off equals the baseline | Met. 322 saved outputs byte-identical |
+| No test deleted; suite | Met. 754 tests pass in the worktree. 7 tests pinned to `off`, each with a counterpart |
+
+- Cost, switch off to on, 21 projects, mypy source: classes 1,454 to 1,507; links gained 114, lost 0; unknown entries 3,179 to 3,760 (html5lib alone 368 to 901, of which 491 are calls on an unknown type inside the 40 newly read classes). Extractor source: links gained 111, lost 4 (classes defined once per branch now get "class defined more than once").
+- State side: 15 to 16 machines; 11 outside-write entries removed; the 15 existing machines drawn whole give the same verdicts on and off; no confirmed arrow became "cannot confirm".
+- Main folder (Claude): the patch applies cleanly on top of Runs 25 and 29. Full suite there with Runs 25, 27 and 29 together: 789 tests pass, 820 s.
+
+**Verdict:** bar met except fault 15 in part (`super` calls other than `__init__`). The route as accepted ("the state side asks mypy first") was carried out only for outside writes; the rest was solved by plain reading, which met the bar items but is not the general mechanism.
+
+**Notes (left undone, from the agent):** mypy is not asked what a state field or an Enum member is; a class with one definition per branch gets no state machine; state fields of classes inside functions get no machine; an Enum alias behind `auto()` is not seen; `setattr(other, "field", v)` as an outside write is unseen; `preflight.py` keeps its own file reader and some of its warnings now describe code the tool reads. The worktree commit carries a Co-Authored-By trailer against instructions; it will not be used for the project's commit.
 
 ---
 
@@ -75,6 +164,8 @@ Each run is one dated section with:
 
 **Notes:** `setter-refuses` fires on any setter that raises or returns early, including ordinary validating setters. "State-like" is partly a guess from the field's name. The `.report.md` files in `docs/diagrams` were not regenerated. The full suite has not been rerun in the main folder with Runs 24 and 26 together.
 
+**Added 2026-12-28, later:** full suite in the main folder with Runs 24 and 26 together, at commit 6cac697: 677 tests pass (656 + 21 new), 736 s.
+
 ---
 
 ## 2026-12-28 — Run 25: safety net for state changes the tool cannot vouch for (faults 1 and 2)
@@ -89,7 +180,35 @@ Each run is one dated section with:
 - Websockets first draft under defaults: the true omission (CLOSED to CLOSED) is still reported.
 - Lean files unchanged. No test deleted; a test whose expectation changes is pinned to the switch's old value and gets a counterpart under the new default. Full suite passes.
 
-**Results:** pending.
+**Results (2026-12-28; built by one background agent in its own worktree; patch `.external/patches/run25.patch`; raw outputs in `.external/run25`):**
+- Switch: `SPECTRACER_STATE_SAFETY_NET` (`on` default, `off`). No new logic is followed. Three new kinds of unknown entry: `setter-not-read` (a write through a name the class binds to something other than a property that only stores), `setattr-override` (the class or an ancestor in the package defines `__setattr__`), `argument-switched` (a transition reached through a call `self.m(...)` on a path decided by a parameter that the call fixes, by a literal or by leaving the default). A transition is "unvouched" only when every recording of it was in doubt; unvouched transitions are not sent to Lean as facts, so what rests only on them is "cannot confirm". Omissions are reported as before.
+- Fixtures (`tests/fixtures/unvouched`, `tests/test_safety_net.py`, 31 tests): each of 11 planted impossible transitions is "cannot confirm" with an unknown entry naming the reason; with the switch off each is confirmed, as before.
+- rq `RQScheduler._status`: exactly the two impossible transitions are unvouched; both labels "cannot confirm".
+- Switch off: 114 saved outputs byte-identical to the base.
+- Websockets first draft under defaults: 4 confirmed, 3 cannot confirm; CLOSED to CLOSED still reported.
+- Cost on the 15 real state machines:
+
+| Project | Machines | Arrows confirmed, of which lost | Labels confirmed, of which lost | Cause |
+|---|---|---|---|---|
+| rq | 4 | 33, 0 | 48, 2 | argument-switched; both truly impossible |
+| websockets | 4 | 20, 0 | 46, 5 | argument-switched; the agent reads all 5 as truly impossible (new finds) |
+| pymysql | 2 | 8, 1 | 8, 2 | argument-switched; real transitions |
+| pybreaker | 1 | 9, 9 | 9, 9 | setter-not-read; real transitions, the setter converts the value |
+| doit | 2 | 9, 0 | 22, 0 | none |
+| httpie, anyio | 1 each | 1, 0 each | 0, 0 | none |
+| Total | 15 | 81, 10 (12%) | 133, 18 (14%) | |
+
+- Existing fixtures lose nothing (230 arrows, 178 labels). Lean files unchanged. No test deleted, none pinned.
+- Full suite in the worktree: 683 tests pass (631 s). In the main folder (Claude): patch applies cleanly on top of Runs 24 and 26; `test_safety_net.py` passes (31 tests); the cost table above matches `.external/run25/cost.txt`. Full suite not yet rerun in the main folder.
+
+**Verdict:** bar met. Cost 12% of confirmed arrows and 14% of labels, under the one-half limit.
+
+**Notes:**
+- Still able to confirm something false (the agent's own list): a path decided by anything other than a call-fixed parameter read by name (a local computed from it, another field, a global); an argument fixed in fact but not written as a literal; a property or `__setattr__` inherited from outside the package or defined in a subclass; descriptors, metaclasses. These are for the look-ahead and Run 27.
+- pybreaker loses all 9 arrows to an ordinary converting setter: the price of not reading setter bodies yet.
+- The 5 websockets finds were judged by the agent, not checked by Claude or the user.
+- `report.py` does not yet show the unvouched mark on an omission. Under `SPECTRACER_STATE_CANNOT_CONFIRM=arrows` an unvouched label is an error, not "cannot confirm".
+- A first version of the rule cost 16 arrows and 49 labels, mostly true transitions, and was narrowed before the hand-back.
 
 ---
 
