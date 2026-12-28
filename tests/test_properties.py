@@ -19,12 +19,15 @@ REAL = HERE.parent / ".external" / "survey" / "projects"
 
 
 def setUpModule():
-    """These tests describe the default; a switch left set in the shell must not change them."""
+    """These tests were written when "strict" was the default setter rule and are pinned to it; a switch
+    left set in the shell must not change them. The default since then ("loose") is tested in
+    tests/test_property_default.py."""
     global _environment
     _environment = mock.patch.dict(os.environ)
     _environment.start()
     for name in ("SPECTRACER_STATE_VALUES", "SPECTRACER_STATE_ENUMS", "SPECTRACER_STATE_PROPERTIES"):
         os.environ.pop(name, None)
+    os.environ["SPECTRACER_STATE_PROPERTIES"] = "strict"
 
 
 def tearDownModule():
@@ -282,7 +285,7 @@ class Switch(unittest.TestCase):
             with mock.patch.dict(os.environ, {"SPECTRACER_STATE_PROPERTIES": setting}):
                 self.assertEqual(json.dumps(state_machines(PROPS)), json.dumps(state_machines(PROPS, properties=setting)))
                 self.assertEqual(self.fields(properties="off"), sorted(OFF))       # the argument wins over the environment
-        self.assertEqual(json.dumps(state_machines(PROPS)), json.dumps(state_machines(PROPS, properties="strict")))    # the default
+        self.assertEqual(json.dumps(state_machines(PROPS)), json.dumps(state_machines(PROPS, properties="strict")))    # this module is pinned to "strict"
         with mock.patch.dict(os.environ, {"SPECTRACER_STATE_PROPERTIES": "off"}):
             r = check(diagram("link-stage") + "    DONE --> ACTIVE\n", PROPS)       # the false arrow passes again, as before Run 20
             self.assertEqual(r["hallucinations"]["transitions"], [])

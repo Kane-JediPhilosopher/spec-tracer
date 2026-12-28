@@ -84,7 +84,7 @@ State fields behind a property (Run 20). The switch is the "properties" argument
 state_machines, or the environment variable SPECTRACER_STATE_PROPERTIES:
   "off"     exactly as before Run 20: a property and the attribute it returns are two
             unrelated names;
-  "strict"  (the default) when a class body defines a property whose getter does nothing
+  "strict"  (the default until the user chose "loose", 2026-12-24) when a class body defines a property whose getter does nothing
             but return one attribute of the object,
                 @property
                 def state(self):
@@ -120,7 +120,7 @@ state_machines, or the environment variable SPECTRACER_STATE_PROPERTIES:
               gets an "unknown" entry of kind "property-not-linked" saying so.
             Only the class that defines the property is read this way; a subclass that
             inherits the property keeps the reading it had before.
-  "loose"   as "strict", and a setter is also taken as a plain write when it holds, beside
+  "loose"   (the default) as "strict", and a setter is also taken as a plain write when it holds, beside
             its one assignment "self._state = value" (a direct statement of the body, value
             being the setter's parameter), only expression statements and "if" statements
             made of them, in which: no name is bound; "self" appears only as "self.name" being
@@ -406,7 +406,7 @@ def _value_mode(values: str | None) -> str:
 
 
 def _property_mode(properties: str | None) -> str:
-    chosen = properties if properties is not None else (os.environ.get("SPECTRACER_STATE_PROPERTIES") or "strict")
+    chosen = properties if properties is not None else (os.environ.get("SPECTRACER_STATE_PROPERTIES") or "loose")
     if chosen not in _PROPERTY_MODES:
         raise ValueError(f"state properties must be one of {_PROPERTY_MODES}, not {chosen!r}")
     return chosen
@@ -570,7 +570,7 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
     properties: "off" to read a property and the attribute it returns as two names, as before
     Run 20; "strict" to read them as one state field; "loose" to do so and also accept a setter
     that holds statements that write nothing (see the module notes). None: read
-    SPECTRACER_STATE_PROPERTIES, and use "strict" when it is not set. Ignored when values is "enum"."""
+    SPECTRACER_STATE_PROPERTIES, and use "loose" when it is not set. Ignored when values is "enum"."""
     wide = _value_mode(values) == "named"
     full_enums = _enum_mode(enums) == "full" and wide
     property_mode = _property_mode(properties) if wide else "off"

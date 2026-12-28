@@ -259,9 +259,11 @@ class RealCode(unittest.TestCase):
         self.assertEqual([o["edge"] for o in r["omissions"]["transitions"]], [["CLOSED", "CLOSED"]])
         self.assertFalse(r["conforms"])                      # the one true omission
 
-    def test_first_draft_under_the_defaults(self):
-        # the default setter rule makes every write through the property unknown: nothing is confirmed, nothing is an error
-        r = check(FIRST_DRAFT.read_text(encoding="utf-8"), WEBSOCKETS)
+    def test_first_draft_under_the_strict_setter_rule(self):
+        # written when "strict" was the default, and pinned to it: that rule makes every write through the property
+        # unknown, so nothing is confirmed and nothing is an error
+        with mock.patch.dict(os.environ, {"SPECTRACER_STATE_PROPERTIES": "strict"}):
+            r = check(FIRST_DRAFT.read_text(encoding="utf-8"), WEBSOCKETS)
         self.assertEqual(r["hallucinations"], NONE)
         self.assertEqual(r["outcomes"], {"confirmed": 0, "not_found": 0, "cannot_confirm": 7})
         self.assertEqual(r["label_outcomes"], {"confirmed": 0, "not_found": 0, "cannot_confirm": 8})
