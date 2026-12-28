@@ -196,6 +196,7 @@ class DefaultSourceOnThePinnedFixtures(unittest.TestCase):
         self.assertEqual(check(text + "    Engine <|-- Shed\n", REEXPORT)["hallucinations"]["inherits"], [[u + "Shed", e]])
 
     @unittest.skipUnless((ROOT / ".external" / "pyparsing" / "docs" / "pyparsing_class_diagram.puml").exists(), "pyparsing is not fetched")
+    @mock.patch.dict(os.environ, {"SPECTRACER_CALL_RESULTS": "off"})      # the facts of Run 22; since Run 23: test_helpers.RealCode
     def test_pyparsing_published_diagram(self):
         # Under the extractor (test_plantuml, Run 14): 52 confirmed, 8 not found, 3 cannot confirm, 71 omissions.
         pyparsing = ROOT / ".external" / "pyparsing"

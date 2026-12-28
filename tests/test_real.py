@@ -3,8 +3,10 @@
 itsdangerous 2.2.0 (BSD-3-Clause) is not kept in this repository. Fetch it into
 .external/itsdangerous (see docs/VALIDATION.md); without it these tests are skipped.
 """
+import os
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from spectracer.check import check
 
@@ -14,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / ".external" / "itsdangerous" / "src" / "itsdangerous"
 FIXTURES = ROOT / "tests" / "fixtures" / "real"
 P = "itsdangerous."
+# Run 23 added links read from the results of calls (itsdangerous: one, TimedSerializer to Signer) and lists calls
+# of the package's own functions whose result has no type. The tests marked with this hold for the facts of
+# Run 22; what the default gives now is asserted in test_helpers.py (class RealCode).
+AS_AFTER_RUN_22 = mock.patch.dict(os.environ, {"SPECTRACER_CALL_RESULTS": "off"})
 
 
 @unittest.skipUnless(PACKAGE.exists(), "itsdangerous is not fetched")
@@ -22,6 +28,7 @@ class Itsdangerous(unittest.TestCase):
     def setUpClass(cls):
         cls.good = (FIXTURES / "itsdangerous.mmd").read_text(encoding="utf-8")
 
+    @AS_AFTER_RUN_22
     def test_corrected_diagram_conforms_and_covers_every_class(self):
         r = check(self.good, PACKAGE)
         self.assertTrue(r["conforms"], r)
@@ -35,6 +42,7 @@ class Itsdangerous(unittest.TestCase):
                              [("itsdangerous.signer.Signer", "call on unknown type", "self.digest_method", 201),
                               ("itsdangerous.signer.Signer", "call on unknown type", "self.digest_method", 204)])
 
+    @AS_AFTER_RUN_22
     def test_first_draft_has_exactly_the_ten_omissions(self):
         r = check((FIXTURES / "itsdangerous.first-draft.mmd").read_text(encoding="utf-8"), PACKAGE)
         self.assertEqual(r["hallucinations"], {"classes": [], "inherits": [], "uses": []})
@@ -56,6 +64,7 @@ class Itsdangerous(unittest.TestCase):
                 self.assertFalse(r["conforms"])
                 self.assertEqual(r["hallucinations"][kind], [expected])
 
+    @AS_AFTER_RUN_22
     def test_planted_omissions(self):
         cases = {
             "Serializer <|-- TimedSerializer": ("inherits", [P + "timed.TimedSerializer", P + "serializer.Serializer"]),   # generic base
@@ -114,6 +123,7 @@ TINYDB = ROOT / ".external" / "tinydb" / "tinydb"
 class Tinydb(unittest.TestCase):
     """The first drafts from Run 6 (held out then), kept as drawn."""
 
+    @AS_AFTER_RUN_22
     def test_class_diagram_has_only_the_true_finding(self):
         r = check((FIXTURES / "tinydb.classes.first-draft.mmd").read_text(encoding="utf-8"), TINYDB)
         # Since Run 8: TinyDB's base is the variable TableBase, which the extractor cannot resolve,

@@ -33,6 +33,10 @@ What is listed as unknown, each with file and line ("why" says which):
   file not read by the scope analysis
                          (Run 22) mypy read a name as a class and our own scope analysis does
                          not agree; the link is not counted. Each reason is explained above the class Opinion
+  call with untyped result
+                         (Run 23) a call of a function or method defined in the package for whose
+                         result mypy has no type (no annotations, or declared Any): what it hands
+                         back could be any class, and nothing is counted from it
   file / class not analysed by mypy, class in a block mypy skipped
                          a class in a file mypy could not read, a class the syntax tree
                          has and mypy does not, a class written in a skipped block: the
@@ -49,6 +53,20 @@ Since Run 22 every name from which mypy gives a class link is also put to our ow
 (the class Opinion below, on symtable). Where the two disagree the link is left out and the name is listed as
 unknown; neither side is chosen. SPECTRACER_SCOPE_CHECK=off (or mypy_facts(..., scope_check="off"))
 restores the facts as they were before Run 22, where only "used before definition" was guarded.
+
+Since Run 23 a class also uses the classes it gets hold of through a call: where code in class A
+calls a function or method and mypy's type for the result is, or contains, a class B of the package,
+"A uses B" is counted (via "result"; a name in an annotation or in code still comes first, and a
+result of the class's own ancestor is "redundant" like a reference to it). The link rests on mypy's
+type for that call alone. Where mypy has no type for the result nothing is counted and nothing is
+guessed from the body of what was called; the call is listed as unknown when what is called is
+defined in the package. Calls of things defined outside it (the standard library, third-party code)
+whose result has no type are not listed, only counted in the notes ("untyped_results_not_listed").
+mypy's types come from mypy's reading of names, so the guards above also apply here: a call whose
+callee starts from a name a guard refused gives no link, and where a guard refused to read a name in
+class A as class B, A gets no link to B through a result either. A wrong reading that reaches a call
+through another class (stored on an object there, called here) is not followed.
+SPECTRACER_CALL_RESULTS=off (or mypy_facts(..., call_results="off")) restores the facts of Run 22.
 
 This module uses mypy's internal classes (mypy.build, mypy.nodes, mypy.types,
 mypy.traverser), which mypy does not promise to keep stable, and needs mypy's
@@ -433,6 +451,9 @@ class _Facts:
         self.opinion: Opinion | None = None     # our own scope analysis (Run 22); None: not asked
         self.vetoes: list[tuple] = []           # links mypy gave and the scope analysis spoke against
         self.base_vetoes: dict[tuple[str, str], tuple] = {}
+        self.results = False                    # also read links from the types of call results (Run 23)
+        self.refused: set[tuple[str, str]] = set()      # (class, class it was not allowed to link to by a name): no result link either
+        self.results_not_listed = 0             # calls with an untyped result of things defined outside the package
 
     def shadowed(self, file: str, line: int, name: str) -> bool:
         names = self.before_def.get((file, line), set())
@@ -452,7 +473,8 @@ class _Facts:
         if src == dst:
             return
         old = self.uses.get((src, dst))
-        if old is None or (old["via"] == "reference" and via == "annotation"):      # an annotation wins, as in the extractor
+        rank = ("result", "reference", "annotation")        # an annotation wins, as in the extractor; a name comes before a result
+        if old is None or rank.index(via) > rank.index(old["via"]):
             self.uses[(src, dst)] = {"from": src, "to": dst, "via": via, "file": file, "line": line}
 
     def doubt(self, src: str, kind: str, why: str, text: str, file: str, line: int, via: str | None = None,
@@ -485,20 +507,25 @@ def _walker(m: _Mypy):
             self.facts, self.module, self.rel, self.types = facts, module, rel, types
             self.stack: list[str] = []
             self.depth = 0                      # how many functions the walk is inside
+            self.refused: set[int] = set()      # the expressions mypy read as a class and a guard refused (Run 23 reads them)
 
-        def link(self, fullname: str, via: str, line: int, text: str | None = None) -> None:
+        def link(self, fullname: str, via: str, line: int, text: str | None = None) -> bool:
+            """True when the link was counted, False when the scope analysis spoke against it."""
             opinion = self.facts.opinion
             why = opinion.definition(fullname) if opinion is not None and self.stack else None
             if why:
-                return self.veto(fullname, via, line, why, text or fullname.rpartition(".")[2])
+                self.veto(fullname, via, line, why, text or fullname.rpartition(".")[2])
+                return False
             for cid in self.stack:
                 self.facts.use(cid, fullname, via, self.rel, line)
+            return True
 
         def veto(self, fullname: str, via: str, line: int, why: str, text: str) -> None:
             """(Run 22) A link mypy gave and the scope analysis spoke against: not counted. It becomes an
             unknown entry once the classes are known, if it is a link to a class of the package."""
-            for cid in self.stack:
-                self.facts.vetoes.append((cid, fullname, via, why, text, self.rel, line))
+            for cid in self.stack:      # a result is code, not an annotation: listed as "reference"
+                self.facts.vetoes.append((cid, fullname, "reference" if via == "result" else via, why, text, self.rel, line))
+                self.facts.refused.add((cid, fullname))
 
         def second(self, o, fullname: str | None) -> str | None:
             """What the scope analysis says against reading the name a dotted expression starts with as mypy did
@@ -661,12 +688,16 @@ def _walker(m: _Mypy):
             if isinstance(node, n.TypeInfo):
                 if self.depth and isinstance(o, n.NameExpr) and self.facts.shadowed(self.rel, o.line, o.name):
                     self.doubt("used before definition", text, o.line)      # a local name at run time, not the class
+                    self.refused.add(id(o))
+                    self.facts.refused.update((cid, node.fullname) for cid in self.stack)
                     return False
                 why = self.second(o, node.fullname) if self.stack else None
                 if why:                                     # Run 22: our scope analysis does not read the name as this class
                     self.veto(node.fullname, "reference", o.line, why, text)
+                    self.refused.add(id(o))
                     return True
-                self.link(node.fullname, "reference", o.line, text)
+                if not self.link(node.fullname, "reference", o.line, text):
+                    self.refused.add(id(o))
                 return True
             if isinstance(node, n.TypeAlias):
                 self.named(node.target, "reference", o.line, text, veto=self.second(o, None) if self.stack else None)
@@ -684,9 +715,50 @@ def _walker(m: _Mypy):
             if not self.ref(o, _text(m, o)):    # in Outer.Inner the "Outer" in front is not a use of Outer
                 super().visit_member_expr(o)
 
+        def result(self, o) -> None:
+            """(Run 23) What a call hands back, by mypy's type for that call: each class the type names is a link.
+            Where mypy has no type for it nothing is counted; the call is listed when what is called is defined
+            in the package, and only counted otherwise."""
+            typ = self.types.get(o)
+            if typ is None:
+                return                          # not typed at all: callee() has listed it
+            inner = o.callee                    # what is called starts from a name a guard refused: mypy's type for
+            while inner is not None:            # the call rests on the same reading of that name, so it is not used
+                if id(inner) in self.refused:
+                    return
+                inner = (inner.expr if isinstance(inner, n.MemberExpr) else inner.callee if isinstance(inner, n.CallExpr)
+                         else inner.base if isinstance(inner, n.IndexExpr) else None)
+            proper = t.get_proper_type(typ)
+            if isinstance(proper, t.AnyType):
+                if self.untyped(o) is None:     # otherwise the call is already listed, as a call on an unknown type
+                    if self.own(o, proper):
+                        self.doubt("call with untyped result", _text(m, o.callee), o.line, hide={"hide": "result"})
+                    else:
+                        self.facts.results_not_listed += 1
+                return
+            found: list[str] = []
+            _class_names(m, typ, self.facts.outside, found, [], set())
+            for name in found:
+                self.link(name, "result", o.line, _text(m, o))
+
+        def own(self, o, result) -> bool:
+            """True when what a call calls is defined in the analysed package, as far as mypy says."""
+            callee = self.types.get(o.callee)
+            callee = t.get_proper_type(callee) if callee is not None else None
+            if isinstance(callee, t.Overloaded):
+                callee = callee.items[0]
+            defined = callee.definition if isinstance(callee, t.CallableType) else None
+            if defined is None and isinstance(o.callee, n.RefExpr) and isinstance(o.callee.node, (n.FuncBase, n.Decorator)):
+                defined = o.callee.node
+            if defined is not None:
+                return self.facts.inside(defined.fullname)
+            return result.type_of_any == t.TypeOfAny.unannotated       # no definition known: a function without annotations
+
         def visit_call_expr(self, o) -> None:
             self.callee(o)
             o.callee.accept(self)
+            if self.facts.results and self.stack and o.analyzed is None:
+                self.result(o)                  # after the callee: result() needs to know what was refused in it
             if o.analyzed is not None:          # cast(...), NamedTuple(...), TypeVar(...): mypy analysed them as a whole
                 a = o.analyzed
                 if isinstance(a, n.NamedTupleExpr) and a.info.tuple_type is not None:
@@ -798,28 +870,35 @@ def _build(m: _Mypy, sources: dict[str, Path]):
 _SEEN: dict[tuple, str] = {}                    # facts already read in this process, by the exact content of the files
 
 
-def mypy_facts(root: str | Path, scope_check: str | None = None) -> dict:
+def mypy_facts(root: str | Path, scope_check: str | None = None, call_results: str | None = None) -> dict:
     """The facts for a package. Reading the same files again in one process returns the same facts
     without running mypy again; any change to any file's content runs it again.
 
     scope_check: "on" (the default since Run 22) puts every name from which mypy gives a class link to our
     own scope analysis as well (the class Opinion) and lists a disagreement as unknown; "off" leaves the facts as
-    they were before Run 22. The environment variable SPECTRACER_SCOPE_CHECK sets the default."""
+    they were before Run 22. The environment variable SPECTRACER_SCOPE_CHECK sets the default.
+    call_results: "on" (the default since Run 23) also counts "A uses B" where code in A makes a call and mypy's
+    type for the result names B, and lists calls of the package's own functions whose result has no type; "off"
+    leaves the facts as they were after Run 22. The environment variable SPECTRACER_CALL_RESULTS sets the default."""
     scope_check = scope_check or os.environ.get("SPECTRACER_SCOPE_CHECK", "on")
     if scope_check not in ("on", "off"):
         raise ValueError(f"scope_check must be 'on' or 'off', not {scope_check!r}")
+    call_results = call_results or os.environ.get("SPECTRACER_CALL_RESULTS", "on")
+    if call_results not in ("on", "off"):
+        raise ValueError(f"call_results must be 'on' or 'off', not {call_results!r}")
     m = _Mypy()
     root = Path(root).resolve()
-    key = (str(root), m.version, scope_check) + tuple((str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(root.rglob("*.py")))
+    key = (str(root), m.version, scope_check, call_results) + tuple((str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(root.rglob("*.py")))
     if key not in _SEEN:
         while len(_SEEN) >= 8:                  # a few packages are kept, the oldest dropped first
             del _SEEN[next(iter(_SEEN))]
-        _SEEN[key] = json.dumps(_read(m, root, scope_check == "on"))
+        _SEEN[key] = json.dumps(_read(m, root, scope_check == "on", call_results == "on"))
     return json.loads(_SEEN[key])
 
 
-def _read(m: _Mypy, root: Path, scope_check: bool = False) -> dict:
+def _read(m: _Mypy, root: Path, scope_check: bool = False, call_results: bool = False) -> dict:
     facts = _Facts(root.name)
+    facts.results = call_results
     if scope_check:
         facts.opinion = Opinion(facts.imports)
     sources: dict[str, Path] = {}
@@ -913,6 +992,9 @@ def _read(m: _Mypy, root: Path, scope_check: bool = False) -> dict:
     inherits = [dict(e, internal=e["to"] in classes) for e in facts.inherits.values()]
     inherits = [{"from": e["from"], "to": e["to"], "internal": e["internal"], "file": e["file"], "line": e["line"]} for e in inherits]
     uses = [e for e in facts.uses.values() if e["from"] in classes and e["to"] in classes]
+    # Run 23: where a guard refused to read a name in class A as class B, a call result typed B in A may rest on
+    # the same reading (mypy types "first = B; first()" from it), so A gets no link to B through a result either.
+    uses = [e for e in uses if not (e["via"] == "result" and (e["from"], e["to"]) in facts.refused)]
 
     # As in the extractor: a reference to the class's own ancestor is kept but marked.
     parents: dict[str, set[str]] = {}
@@ -930,7 +1012,7 @@ def _read(m: _Mypy, root: Path, scope_check: bool = False) -> dict:
         return found
 
     for e in uses:
-        if e["via"] == "reference" and e["to"] in ancestors(e["from"]):
+        if e["via"] in ("reference", "result") and e["to"] in ancestors(e["from"]):
             e["redundant"] = True
 
     key = lambda e: (e["from"], e.get("to", e.get("text", "")), e["line"])
@@ -942,9 +1024,10 @@ def _read(m: _Mypy, root: Path, scope_check: bool = False) -> dict:
         "unknown": sorted(facts.unknown.values(), key=lambda u: (u["from"], u["text"], u["line"], u["kind"], u["why"])),
         "source": {"tool": "mypy", "version": m.version, "build": "pure-python",
                    "python_version": ".".join(str(v) for v in options.python_version), "platform": options.platform,
-                   **({"scope_check": "symtable"} if scope_check else {})},
+                   **({"scope_check": "symtable"} if scope_check else {}), **({"call_results": "mypy"} if call_results else {})},
         "notes": {"mypy_errors": len(result.errors), "files_not_analysed": {rels[k]: v for k, v in sorted(failed.items())},
-                  "blocks_skipped": sorted(facts.skipped_blocks)},
+                  "blocks_skipped": sorted(facts.skipped_blocks),
+                  **({"untyped_results_not_listed": facts.results_not_listed} if call_results else {})},
     }
 
 

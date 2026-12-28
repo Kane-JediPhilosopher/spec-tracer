@@ -33,6 +33,7 @@ NAME, OBJECT, MEMBER = "name", "object", "member"
 _NAMES = ("unresolved name", "unresolved annotation", "unresolved import", "used before definition")
 _WHY = {NAME: "a name that could not be resolved could stand for any class",
         OBJECT: "a call of an unknown object could construct any class",
+        "result": "a call whose result has no type could hand back any class",       # Run 23; could hide any link, like the two above
         "unread": "code that was not analysed could name any class"}
 
 

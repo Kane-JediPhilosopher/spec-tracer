@@ -242,7 +242,8 @@ class PyparsingThroughTheReportCommand(unittest.TestCase):
 
     @unittest.skipUnless(available(), f"the pinned pure-Python mypy {PINNED} is not installed")
     def test_with_the_default_source(self):
-        arrows, classes, links, omissions, out = self.counts({})
+        # Pinned to the facts of Run 22: Run 23 adds 8 links read from the results of calls (111 becomes 119, see test_helpers.RealCode).
+        arrows, classes, links, omissions, out = self.counts({"SPECTRACER_CALL_RESULTS": "off"})
         self.assertEqual(arrows, "**Drawn arrows:** 55 confirmed, 8 not found, 0 could not be confirmed (unverified).")
         self.assertEqual((classes, links, omissions), (2, 8, 111))
         self.assertIn("64 of 105 classes drawn.", out)
