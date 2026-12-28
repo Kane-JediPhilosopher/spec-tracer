@@ -1,0 +1,11 @@
+---
+title: Order.status
+---
+stateDiagram-v2
+    %% For the recorder tests: two arrows the scenario does, two it does not, one end state.
+    [*] --> NEW
+    NEW --> PAID : pay
+    PAID --> SHIPPED : dispatch
+    PAID --> CANCELLED : cancel
+    SHIPPED --> REFUNDED : refund
+    REFUNDED --> [*]

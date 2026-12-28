@@ -10,4 +10,11 @@ classDiagram
     class MypyUnavailable
     class _Mypy
     class _Facts
+    class RecorderUnavailable
+    class _Unreadable
+    class Recording
+    class _Recorder
     _Mypy ..> MypyUnavailable
+    _Recorder ..> RecorderUnavailable
+    _Recorder ..> Recording
+    _Recorder ..> _Unreadable
