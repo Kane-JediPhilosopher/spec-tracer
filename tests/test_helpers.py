@@ -18,6 +18,22 @@ PACKAGE = Path(__file__).parent / "fixtures" / "helpers"
 C, P = "helpers.cases.", "helpers.parts."
 WHEEL, ENGINE, AXLE, GEAR, BOLT, GARAGE = (P + name for name in ("Wheel", "Engine", "Axle", "Gear", "Bolt", "Garage"))
 OFF = {"SPECTRACER_CALL_RESULTS": "off"}
+
+_BEFORE = None
+
+
+def setUpModule():
+    """Since Run 24 the default is "off". These tests were written when it was "on", so the module is pinned to "on"."""
+    global _BEFORE
+    _BEFORE = os.environ.get("SPECTRACER_CALL_RESULTS")
+    os.environ["SPECTRACER_CALL_RESULTS"] = "on"
+
+
+def tearDownModule():
+    if _BEFORE is None:
+        os.environ.pop("SPECTRACER_CALL_RESULTS", None)
+    else:
+        os.environ["SPECTRACER_CALL_RESULTS"] = _BEFORE
 NEEDS_MYPY = f"the pinned pure-Python mypy {PINNED} is not installed"
 UNTYPED_RESULT = "call with untyped result"
 
@@ -154,7 +170,7 @@ class Switch(unittest.TestCase):
             self.assertEqual(mypy_facts(PACKAGE, call_results="on")["source"]["call_results"], "mypy")      # the argument wins
         with mock.patch.dict(os.environ):
             os.environ.pop("SPECTRACER_CALL_RESULTS", None)
-            self.assertEqual(mypy_facts(PACKAGE), mypy_facts(PACKAGE, call_results="on"))                    # nothing set: on
+            self.assertEqual(mypy_facts(PACKAGE), mypy_facts(PACKAGE, call_results="off"))                   # nothing set: off (since Run 24; it was on in Run 23)
 
     def test_another_value_is_rejected(self):
         with self.assertRaises(ValueError):

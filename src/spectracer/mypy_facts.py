@@ -67,6 +67,8 @@ callee starts from a name a guard refused gives no link, and where a guard refus
 class A as class B, A gets no link to B through a result either. A wrong reading that reaches a call
 through another class (stored on an object there, called here) is not followed.
 SPECTRACER_CALL_RESULTS=off (or mypy_facts(..., call_results="off")) restores the facts of Run 22.
+Since Run 24 "off" is the default (the unknown entries roughly doubled under "on"); SPECTRACER_CALL_RESULTS=on
+(or call_results="on") gives the links through call results described above.
 
 This module uses mypy's internal classes (mypy.build, mypy.nodes, mypy.types,
 mypy.traverser), which mypy does not promise to keep stable, and needs mypy's
@@ -877,13 +879,13 @@ def mypy_facts(root: str | Path, scope_check: str | None = None, call_results: s
     scope_check: "on" (the default since Run 22) puts every name from which mypy gives a class link to our
     own scope analysis as well (the class Opinion) and lists a disagreement as unknown; "off" leaves the facts as
     they were before Run 22. The environment variable SPECTRACER_SCOPE_CHECK sets the default.
-    call_results: "on" (the default since Run 23) also counts "A uses B" where code in A makes a call and mypy's
+    call_results: "on" (the default in Run 23 only; since Run 24 the default is "off") also counts "A uses B" where code in A makes a call and mypy's
     type for the result names B, and lists calls of the package's own functions whose result has no type; "off"
     leaves the facts as they were after Run 22. The environment variable SPECTRACER_CALL_RESULTS sets the default."""
     scope_check = scope_check or os.environ.get("SPECTRACER_SCOPE_CHECK", "on")
     if scope_check not in ("on", "off"):
         raise ValueError(f"scope_check must be 'on' or 'off', not {scope_check!r}")
-    call_results = call_results or os.environ.get("SPECTRACER_CALL_RESULTS", "on")
+    call_results = call_results or os.environ.get("SPECTRACER_CALL_RESULTS", "off")      # off by default since Run 24
     if call_results not in ("on", "off"):
         raise ValueError(f"call_results must be 'on' or 'off', not {call_results!r}")
     m = _Mypy()
