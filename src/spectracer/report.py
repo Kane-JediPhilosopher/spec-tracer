@@ -62,9 +62,23 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
         ignored = ", ".join(f"{count} {kind}" for kind, count in result["ignored"].items()) or "nothing"
         lines += [f"**Notation:** PlantUML; line numbers in this report are lines of the PlantUML text. "
                   f"Read in the diagram but not checked, by kind: {ignored}.", ""]
+    if result.get("skipped_files"):         # Run 27: files left out because Python could not read them
+        gone = result["skipped_files"]
+        lines += [f"**Files not read ({len(gone)}):** Python could not read {'this file' if len(gone) == 1 else 'these files'} of the package, so "
+                  "nothing written there is in the facts below. A class, module, link or state change that lives there "
+                  "will be reported as missing or left unconfirmed; that says nothing about the code.", ""]
+        lines += [f"- {g['file']}, line {g['line']}: {g['reason']}" for g in gone] + [""]
     if result["kind"] == "state":
         s = result["subject"]
         lines += [f"**Subject:** field `{s['field']}` of `{s['class']}`, whose values come from `{s['enum']}`.", ""]
+        if result.get("state_aliases"):     # Run 27
+            lines += ["**Second names:** " + "; ".join(f"`{drawn}` is another name for the state `{state}`" for drawn, state in result["state_aliases"].items())
+                      + ". The diagram was read with the states' first names.", ""]
+        aside = result.get("state_types", {}).get("outside_writes_set_aside", [])
+        if aside:                           # Run 27
+            lines += [f"**Writes set aside ({len(aside)}):** these write a field of the same name on another object. mypy types that object "
+                      "as a class that cannot be this one, so they are not counted here. This is mypy's reading and is not proved.", ""]
+            lines += [f"- `{a['text']}` ({a['file']}:{a['line']}): the object is {', '.join(a['receiver'])}" for a in aside] + [""]
     lines += ["## Diagram", "", "~~~plantuml" if result.get("notation") == "plantuml" else "~~~mermaid", diagram_text.strip(), "~~~", ""]
 
     cov = result["coverage"]

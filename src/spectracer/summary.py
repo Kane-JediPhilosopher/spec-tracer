@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from . import reader
 from .behaviour import state_machines
 from .extract import extract
 from .modules import extract_modules
@@ -17,8 +18,10 @@ def checkability(root: str | Path) -> dict:
     linked |= {e["from"] for e in classes["uses"]} | {e["to"] for e in classes["uses"]}
 
     params = annotated = 0
+    wide = reader.types_mode() == "on"      # Run 27: with the switch on, a file that cannot be read is left out
     for path in root.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = reader.read_file(path, wide)[1] if wide else ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree) if tree is not None else []:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
                     if arg.arg in ("self", "cls"):

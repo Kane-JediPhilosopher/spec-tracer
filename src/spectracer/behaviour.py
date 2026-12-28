@@ -186,6 +186,50 @@ argument of state_machines, or the environment variable SPECTRACER_STATE_SAFETY_
   not written as a literal (a constant's name, an object built in the call); a property or __setattr__ inherited from a class outside the package, or
   defined in a subclass; descriptors attached after the class body; metaclasses.
   The switch has no effect when the values switch is "enum".
+
+The state side asks mypy before it matches shapes (Run 27). The switch is the "types" argument of
+state_machines (and of effects and slice_field), or the environment variable SPECTRACER_STATE_TYPES; it is
+the one switch of the whole Run 27 route (see reader.py, extract.py and mypy_facts.py for its other parts):
+  "off"  exactly as before Run 27;
+  "on"   (the default) the reading below, but only where the pinned mypy can be used (mypy_facts.available()).
+         Where it cannot, the state side reads exactly as with "off": nothing here is done by halves.
+    Read by the syntax tree alone:
+    - Files are read through the one guarded reader. A file that cannot be read is left out, and every state
+      machine of the package gets an "unknown" entry of kind "unreadable-file" naming it: the file could
+      write the field, and nobody looked.
+    - getattr(x, "name") with a constant name is x.name: a test of getattr(self, "state") narrows the state,
+      and getattr(State, "OPEN") is the member.
+    - A class written under a compound statement (if, try, with, for, while, match) at the top of a file or
+      in a class body is read like any other class, when its id is defined only once in the package. A
+      class with two definitions (one per branch) is left out, as before: which one holds is decided when
+      the program runs. An Enum written so counts only when its name is bound exactly once where it is
+      written, and a class whose name is bound more than once there is not used to look up constants.
+    - Two names for one Enum member are one state. In an Enum's body a name whose value is the value of an
+      earlier member is an alias of it at run time: A = B = 1; FAST = QUICK (the name of an earlier member);
+      B = 1 after A = 1 (the same literal: a number, a string, a tuple of them, or small integer arithmetic
+      on them); A, B = 1, 1. The state is named after the first name; a write or a test of the alias is a
+      write or a test of that state, and the machine lists the aliases under "aliases" (alias -> state).
+      Where the tool cannot be sure that equal values make an alias (the Enum, or an ancestor of it in the
+      package, defines __new__ or _generate_next_value_, has a metaclass keyword, a base from outside the
+      package that is not one of the enum module's classes, or a base that could not be resolved) the
+      later names are not taken as members: they go to "unread_members" with an "unknown" entry of kind
+      "enum-member", as an unreadable statement does. Not seen: an alias hidden behind a value the tool
+      cannot read (auto() beside a literal 1, a call, a name from outside the body).
+    - A write "self.field = ..." in a class written inside a function that descends from the class of the
+      state machine, or whose base could not be resolved, is listed as "subclass-write".
+    Read from mypy's types (mypy_facts.receivers; unproved, and labelled so):
+    - An "outside-write" entry (a write "x.field = ..." where x is not self) was matched by the field's name
+      alone. Now mypy is asked for the type of x. Where it gives one or more classes (None apart) and none
+      of them can be an object of the state machine's class (it is not that class, not an ancestor, not a
+      descendant, and no class of the package descends from both), the write is not counted against this
+      machine; it is listed under the machine's "set_aside" with the classes mypy gave. Where the receiver
+      can be such an object the entry stays and names the classes under "receiver". Where mypy has no
+      type for x (Any), gives a protocol, a type variable or anything else that is not a plain class, did
+      not analyse the file, or where one of the guards of Runs 11 and 22 spoke anywhere in the package
+      against reading a name as one of the classes involved, the entry stays exactly as before.
+      Setting an entry aside can never confirm anything: it only stops an unrelated write from making this
+      machine's missing arrows "cannot confirm".
+  The switch has no effect when the values switch is "enum".
 """
 from __future__ import annotations
 
@@ -194,6 +238,7 @@ import os
 import re
 from pathlib import Path
 
+from . import mypy_facts, reader
 from .extract import _class_nodes, _dotted, _follow, _imports, _module_name, extract
 
 _FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -215,22 +260,53 @@ def _self_attr(node: ast.AST) -> str | None:
     return None
 
 
-def _load(root: str | Path):
+def _types_on(types: str | None) -> bool:
+    """Run 27: the switch says "on" and the pinned mypy can be used. Without mypy the state side reads as before."""
+    return reader.types_mode(types) == "on" and mypy_facts.available()
+
+
+def _load(root: str | Path, wide: bool = False):
+    """wide (Run 27): read through the guarded reader, with getattr(x, "name") as x.name, and list the classes
+    written under compound statements as well. Returns the facts, the files and the files that were skipped."""
     root = Path(root).resolve()
-    facts = extract(root)
+    facts = extract(root, "on" if wide else "off")
     files = []
-    for path in sorted(root.rglob("*.py")):
+    read, skipped = reader.package_files(root, wide, plain_getattr=wide)
+    for path, text, tree in read:
         module = _module_name(root, path)
-        text = path.read_text(encoding="utf-8")
-        tree = ast.parse(text, filename=str(path))
         files.append({"module": module, "rel": path.relative_to(root.parent).as_posix(), "tree": tree,
-                      "imports": _imports(tree, module, path.name == "__init__.py"), "lines": text.splitlines()})
-    return facts, files
+                      "imports": _imports(tree, module, path.name == "__init__.py"), "lines": text.splitlines(),
+                      "classes": _class_nodes(tree, module), "local": [], "shaky": set()})     # includes classes defined inside classes
+    if wide:
+        seen: dict[str, int] = {}
+        found = []
+        for f in files:
+            owners: dict[int, list[ast.stmt]] = {}
+            plain = {id(node) for _, node in f["classes"]}
+            every = _class_nodes(f["tree"], f["module"], True, True, owners)
+            for cid, _ in every:
+                seen[cid] = seen.get(cid, 0) + 1
+            found.append((f, plain, every, owners))
+        for f, plain, every, owners in found:
+            counts: dict[int, dict[str, int]] = {}
+            for cid, node in every:
+                if id(node) in plain:
+                    continue
+                if reader.is_local(cid):
+                    f["local"].append((cid, node))
+                elif seen[cid] == 1:            # written under an if or try, and defined only there
+                    f["classes"].append((cid, node))
+                    scope = owners[id(node)]
+                    if id(scope) not in counts:
+                        counts[id(scope)] = reader.bindings(scope)
+                    if counts[id(scope)].get(node.name) != 1:
+                        f["shaky"].add(cid)
+    return facts, files, skipped
 
 
 def _classes(files):
     for f in files:
-        for cid, node in _class_nodes(f["tree"], f["module"]):     # includes classes defined inside classes
+        for cid, node in f["classes"]:
             yield f, cid, node
 
 
@@ -254,8 +330,8 @@ def _stores(node: ast.AST):
                     yield target, None, sub
 
 
-def effects(root: str | Path) -> dict:
-    _, files = _load(root)
+def effects(root: str | Path, types: str | None = None) -> dict:
+    _, files, _ = _load(root, _types_on(types))
     out: dict[str, dict] = {}
     for f, cid, node in _classes(files):
         methods = _methods(node)
@@ -647,8 +723,97 @@ def _head_name(expr: ast.expr) -> ast.expr:
     return expr
 
 
+def _value_key(expr: ast.expr | None, keys: dict[str, tuple], fresh: list[int]) -> tuple:
+    """Run 27. A key for the value a member of an Enum is given in the Enum's body: two members with equal
+    keys have equal values, so the later one is an alias of the earlier. A value that cannot be read off
+    the code gets a key of its own."""
+    def number(e: ast.expr) -> int | None:
+        if isinstance(e, ast.Constant) and type(e.value) is int:
+            return e.value
+        if isinstance(e, ast.Name) and e.id in keys and keys[e.id][0] == "c" and type(keys[e.id][1]) is int:
+            return keys[e.id][1]
+        if isinstance(e, ast.UnaryOp) and isinstance(e.op, ast.USub) and number(e.operand) is not None:
+            return -number(e.operand)
+        if isinstance(e, ast.BinOp) and isinstance(e.op, (ast.LShift, ast.BitOr, ast.BitAnd, ast.Add, ast.Sub, ast.Mult)):
+            left, right = number(e.left), number(e.right)
+            if left is None or right is None or abs(left) > 2 ** 64 or abs(right) > 2 ** 64 or (isinstance(e.op, ast.LShift) and not 0 <= right <= 128):
+                return None
+            return {ast.LShift: lambda: left << right, ast.BitOr: lambda: left | right, ast.BitAnd: lambda: left & right,
+                    ast.Add: lambda: left + right, ast.Sub: lambda: left - right, ast.Mult: lambda: left * right}[type(e.op)]()
+        return None
+
+    if isinstance(expr, ast.Name) and expr.id in keys:
+        return keys[expr.id]
+    if isinstance(expr, ast.Constant) and type(expr.value) in (int, float, str, bytes, bool, type(None)):
+        return "c", expr.value
+    if isinstance(expr, (ast.UnaryOp, ast.BinOp)) and number(expr) is not None:
+        return "c", number(expr)
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub) and isinstance(expr.operand, ast.Constant) and type(expr.operand.value) is float:
+        return "c", -expr.operand.value
+    if isinstance(expr, ast.Tuple) and not any(isinstance(e, ast.Starred) for e in expr.elts):
+        parts = [_value_key(e, keys, fresh) for e in expr.elts]
+        if all(p[0] != "u" for p in parts):
+            return "t", tuple(parts)
+    fresh[0] += 1
+    return "u", fresh[0]
+
+
+def _enum_aliases(node: ast.ClassDef, names: list[str], range_ok: bool) -> list[tuple[str, str, ast.stmt]]:
+    """Run 27. (alias, the earlier member it is another name for, the statement that binds the alias) for each
+    of the given member names of an Enum's body whose value is the value of an earlier one."""
+    keys: dict[str, tuple] = {}
+    first: dict[tuple, str] = {}
+    fresh = [0]
+    out = []
+
+    def bind(name: str, key: tuple, stmt: ast.stmt) -> None:
+        keys[name] = key
+        if name not in names:
+            return
+        if key in first and first[key] != name:
+            out.append((name, first[key], stmt))
+        else:
+            first.setdefault(key, name)
+
+    for stmt in node.body:
+        if not isinstance(stmt, ast.Assign):
+            continue
+        whole = _value_key(stmt.value, keys, fresh)
+        for target in stmt.targets:
+            if isinstance(target, ast.Name):
+                bind(target.id, whole, stmt)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                flat = target.elts
+                value, parts = stmt.value, None
+                if all(isinstance(e, ast.Name) for e in flat):
+                    if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(flat) and not any(isinstance(e, ast.Starred) for e in value.elts):
+                        parts = [_value_key(e, keys, fresh) for e in value.elts]
+                    elif isinstance(value, ast.Constant) and type(value.value) in (str, bytes) and len(value.value) == len(flat):
+                        parts = [("c", item) for item in (value.value if type(value.value) is str else list(value.value))]
+                    elif _static_length(value, range_ok) == len(flat) and isinstance(value, ast.Call):
+                        parts = [("c", item) for item in range(*[_literal(a)[1] for a in value.args])]
+                for position, e in enumerate(n for n in ast.walk(target) if isinstance(n, ast.Name)):
+                    if parts is not None:
+                        bind(e.id, parts[position], stmt)
+                    else:
+                        fresh[0] += 1
+                        bind(e.id, ("u", fresh[0]), stmt)
+    return out
+
+
+def _related(cid: str, receiver: dict, lines: dict[str, list[str]]) -> bool:
+    """Run 27. Whether an object that mypy types as one of the receiver's classes can be an object of class cid:
+    the class itself, a descendant, an ancestor, or a class with a common descendant in the package.
+    lines: class -> the class and all its ancestors, by mypy. True when cid is not among them (not known)."""
+    if cid not in lines or cid in receiver["above"]:
+        return True
+    if any(r in lines[cid] for r in receiver["classes"]):
+        return True
+    return any(cid in line and any(r in line for r in receiver["classes"]) for line in lines.values())
+
+
 def state_machines(root: str | Path, values: str | None = None, enums: str | None = None,
-                   properties: str | None = None, safety_net: str | None = None) -> list[dict]:
+                   properties: str | None = None, safety_net: str | None = None, types: str | None = None) -> list[dict]:
     """values: "enum" for Enum members only (the behaviour before Run 18), "named" to accept
     constants, string literals and aliases of Enum members as well. None: read
     SPECTRACER_STATE_VALUES, and use "named" when it is not set.
@@ -662,14 +827,25 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
     safety_net: "on" to list, and not give as plain facts, the state changes that rest on logic the
     analysis does not follow (an odd setter, a __setattr__ override, a path an argument can switch
     off; Run 25, see the module notes); "off" for the reading before Run 25. None: read
-    SPECTRACER_STATE_SAFETY_NET, and use "on" when it is not set. Ignored when values is "enum"."""
+    SPECTRACER_STATE_SAFETY_NET, and use "on" when it is not set. Ignored when values is "enum".
+    types: "on" to read the state side by the Run 27 route (the guarded reader, classes under an if or try,
+    aliases of Enum members, getattr with a constant name, and mypy's types for the receiver of an outside
+    write; see the module notes), where the pinned mypy can be used; "off" for the reading before Run 27.
+    None: read SPECTRACER_STATE_TYPES, and use "on" when it is not set. Ignored when values is "enum"."""
     wide = _value_mode(values) == "named"
+    typed = wide and _types_on(types)
     net_on = _net_mode(safety_net) == "on" and wide
     full_enums = _enum_mode(enums) == "full" and wide
     property_mode = _property_mode(properties) if wide else "off"
-    facts, files = _load(root)
+    facts, files, skipped = _load(root, typed)
     class_ids = {c["id"] for c in facts["classes"]}
     enum_ids = {e["from"] for e in facts["inherits"] if e["to"].split(".")[-1] in _ENUM_BASES}
+    if typed:                                    # Run 27: a class whose name is bound more than once where it is written is not looked up by name
+        shaky = set().union(*[f["shaky"] for f in files]) if files else set()
+        class_ids = {c for c in class_ids if not any(c == bad or c.startswith(bad + ".") for bad in shaky)}
+        enum_ids = {e for e in enum_ids if e in class_ids}
+    alias_of: dict[str, dict[str, str]] = {}     # Run 27: enum id -> alias -> the member it is another name for
+    enum_nodes: dict[str, tuple] = {}
     members: dict[str, list[str]] = {}
     doubtful: dict[str, list[str]] = {}          # enum id -> names bound in its body by a statement that cannot be read ("full" only)
     doubt_at: dict[str, list[dict]] = {}         # enum id -> the "unknown" entry for each such statement
@@ -694,10 +870,42 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                             doubtful.setdefault(cid, []).extend(names)
                             doubt_at.setdefault(cid, []).append({"kind": "enum-member", "method": None, "text": ast.unparse(stmt)[:100],
                                                                  "file": f["rel"], "line": stmt.lineno})
+            enum_nodes[cid] = (f, node, range_ok)
     parents: dict[str, list[str]] = {}
     for e in facts["inherits"]:
         if e["internal"]:
             parents.setdefault(e["from"], []).append(e["to"])
+    if typed:                                    # Run 27: two names for one member of an Enum
+        class_nodes = {other_id: other for _, other_id, other in _classes(files)}
+        outside_bases = {e["from"] for e in facts["inherits"] if not e["internal"] and e["to"].split(".")[-1] not in _ENUM_BASES}
+        outside_bases |= {u["from"] for u in facts["unknown"] if u["kind"] == "inherits"}
+        for cid, (f, node, range_ok) in enum_nodes.items():
+            found_aliases = _enum_aliases(node, members[cid], range_ok)
+            if not found_aliases:
+                continue
+            line, todo, sure = [], [cid], True
+            while todo:
+                current = todo.pop()
+                if current not in line:
+                    line.append(current)
+                    todo += parents.get(current, [])
+            for current in line:
+                body = class_nodes[current].body if current in class_nodes else None
+                if body is None or current in outside_bases or any(k.arg == "metaclass" or k.arg is None for k in class_nodes[current].keywords) \
+                        or any(isinstance(s, (*_FUNC, ast.ClassDef)) and s.name in ("__new__", "_generate_next_value_") for s in ast.walk(class_nodes[current])) \
+                        or any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id in ("__new__", "_generate_next_value_")
+                               for n in ast.walk(class_nodes[current])):
+                    sure = False
+            for alias, canonical, stmt in found_aliases:
+                if alias in members[cid]:
+                    members[cid].remove(alias)
+                if sure:
+                    alias_of.setdefault(cid, {})[alias] = canonical
+                else:                            # equal values may not make an alias here: said, not guessed
+                    doubtful.setdefault(cid, []).append(alias)
+                    entry = {"kind": "enum-member", "method": None, "text": ast.unparse(stmt)[:100], "file": f["rel"], "line": stmt.lineno}
+                    if entry not in doubt_at.setdefault(cid, []):
+                        doubt_at[cid].append(entry)
 
     def descends(cid: str, ancestor: str) -> bool:
         todo, seen = list(parents.get(cid, [])), set()
@@ -725,6 +933,8 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
         if head in f["imports"]:
             candidates.append(_follow(f["imports"][head] + (f".{rest}" if rest else ""), members, all_imports))
         for candidate in candidates:
+            if candidate in members and table is members and member in alias_of.get(candidate, ()):
+                return candidate, alias_of[candidate][member]       # Run 27: another name for that member
             if candidate in members and member in table.get(candidate, ()):
                 return candidate, member
         return None
@@ -779,6 +989,8 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                         if owner_id in class_ids:
                             enum_id = class_enum(owner_id, owner.attr) if owner_id not in enum_ids else None
                             break
+        if enum_id and table is members and expr.attr in alias_of.get(enum_id, ()):
+            return enum_id, alias_of[enum_id][expr.attr]            # Run 27: another name for that member
         return (enum_id, expr.attr) if enum_id and expr.attr in table.get(enum_id, ()) else None
 
     def find_member(expr: ast.expr | None, f, cid: str | None = None, in_class_body: bool = False, shadowed=frozenset(),
@@ -854,6 +1066,19 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                     class_consts.get(ancestor, {}).pop(name, None)
 
     machines = []
+    unresolved_bases = {u["from"] for u in facts["unknown"] if u["kind"] == "inherits"}
+    asked: list[dict] = []
+
+    def receivers() -> dict:
+        """Run 27. mypy's types for the receivers of attribute writes, read once and only when some write needs
+        them. Empty when mypy could not analyse the package: every write is then counted as before."""
+        if not asked:
+            try:
+                asked.append(mypy_facts.receivers(root))
+            except (mypy_facts.MypyUnavailable, RuntimeError):
+                asked.append({"writes": {}, "doubted": [], "lines": {}})
+        return asked[0]
+
     where = {other_id: (g, other) for g, other_id, other in _classes(files)} if net_on else {}      # Run 25
     module_bound: dict[str, dict[str, int]] = {}
     for f, cid, node in _classes(files):
@@ -1047,6 +1272,8 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
             found.append((shown, _analyse(f, cid, node, own_methods, shown, enum_id, members[enum_id], state_of,
                                           default[1] if default and default[0] == enum_id else None, wide, names, guarded,
                                           unread(names or {field}))))
+            if enum_id in alias_of:              # Run 27: the names that are a second name for one of the states
+                found[-1][1]["aliases"] = dict(alias_of[enum_id])
             if enum_id in doubt_at:              # members that could not be read: said, not guessed
                 listed = found[-1][1]["unknown"]
                 listed += [dict(entry) for entry in doubt_at[enum_id]]
@@ -1086,10 +1313,29 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                 for target, _, stmt in _stores(other):
                     if _self_attr(target) in names:
                         machine["unknown"].append({"kind": "subclass-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno})
+            for g in files if typed else []:     # Run 27: a class written inside a function that is, or may be, a subclass
+                for other_id, other in g["local"]:
+                    if descends(other_id, cid) or other_id in unresolved_bases:
+                        for target, _, stmt in _stores(other):
+                            entry = {"kind": "subclass-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno}
+                            if _self_attr(target) in names and entry not in machine["unknown"]:
+                                machine["unknown"].append(entry)
             for g in files:
                 for target, _, stmt in _stores(g["tree"]):
                     if target.attr in names and _self_attr(target) is None:
-                        machine["unknown"].append({"kind": "outside-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno})
+                        entry = {"kind": "outside-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno}
+                        if typed:                # Run 27: what mypy says the receiver is
+                            receiver = receivers()["writes"].get(f"{g['rel']}:{target.lineno}:{target.col_offset}:{target.attr}")
+                            involved = set(receiver["classes"]) | {cid} if receiver else set()
+                            if receiver and not involved & set(receivers()["doubted"]):
+                                if not _related(cid, receiver, receivers()["lines"]):
+                                    machine.setdefault("set_aside", []).append({**entry, "receiver": receiver["classes"], "read_by": "mypy (unproved)"})
+                                    continue
+                                entry["receiver"] = receiver["classes"]
+                        machine["unknown"].append(entry)
+            for gone in skipped:                 # Run 27: a file nobody read may write the field
+                machine["unknown"].append({"kind": "unreadable-file", "method": None, "file": gone["file"], "line": gone["line"],
+                                           "text": f"{gone['file']} could not be read ({gone['reason']}); it may write this field"})
             machine["unknown"].sort(key=lambda u: (u["file"], u["line"], u["kind"]))
             machines.append(machine)
     return machines
@@ -1493,10 +1739,10 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
     return machine
 
 
-def slice_field(root: str | Path, class_name: str, field: str) -> dict:
+def slice_field(root: str | Path, class_name: str, field: str, types: str | None = None) -> dict:
     """The lines of a class that can affect one field: each write, the tests that
     decide whether it is reached, and the local assignments those depend on."""
-    _, files = _load(root)
+    _, files, _ = _load(root, _types_on(types))
     matches = [(f, cid, node) for f, cid, node in _classes(files) if cid == class_name or cid.split(".")[-1] == class_name]
     if len(matches) != 1:
         raise LookupError(f"{len(matches)} classes match {class_name!r}")

@@ -267,6 +267,7 @@ class RealCode(unittest.TestCase):
                 self.assertEqual([o["edge"] for o in r["omissions"]["uses"]], [expected])
 
     @unittest.skipUnless(TINYDB.exists(), "tinydb is not fetched")
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_TYPES": "off"})      # the facts before Run 27; what the default gives now: test_types.py (class Repinned)
     def test_tinydb_same_verdict_more_listed(self):
         r = check((REAL / "tinydb.classes.first-draft.mmd").read_text(encoding="utf-8"), TINYDB)
         self.assertTrue(r["conforms"])

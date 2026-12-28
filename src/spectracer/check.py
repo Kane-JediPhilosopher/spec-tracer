@@ -110,11 +110,28 @@ give the exact rule for what the code analysis cannot vouch for:
          behaviour.py), so arrows that rest on them are "cannot confirm" by the rule that was there before.
          A result has one more key, "state_safety_net": the rule and the unvouched transitions.
 
+The Run 27 route (the state_types argument of check, or SPECTRACER_STATE_TYPES; "on" is the default and "off"
+gives every result exactly as before Run 27). The switch is passed on to every module that reads the package;
+reader.py, extract.py, mypy_facts.py and behaviour.py say what each reads differently. What this module adds:
+  - A file of the package that cannot be read no longer stops the check. It is left out, and the result names
+    it under "skipped_files" ({"file", "line", "reason"}; the key is there only when a file was skipped). What
+    is written in such a file is not in the facts: a drawn class or module that lives there is reported as not
+    in the code, and for a state diagram the state machine has an "unknown" entry of kind "unreadable-file", so
+    every arrow and label with no fact behind it is "cannot confirm", not an error.
+  - State diagrams: a drawn state that is a second name for a member of the Enum (the machine's "aliases") is
+    read as the state it names, before anything is sent to Lean; the result lists what was read so under
+    "state_aliases" (drawn name -> state). A state result also has "state_types": the rule, who read the
+    receivers of outside writes ("mypy, unproved"), and the outside writes that were set aside because mypy
+    types their receiver as an unrelated class. For a state diagram the route is in use only where the pinned
+    mypy can be used; without it the result is exactly that of "off".
+
 Class links (inherits, uses) come from mypy by default (see mypy_facts.py); mypy must be installed,
 and there is no fall-back when it is not. With facts="ast" (or SPECTRACER_FACTS=ast) they come from
 spectracer.extract, as they did by default before 2026-12-23 (Run 15). A class-diagram result names
 its source under "facts_source". Module imports, call sites and state machines always come from our
-own code, so module and state diagrams never need mypy.
+own code, so module diagrams never need mypy. State diagrams do not need it either: where it is installed the
+state side asks it about the receivers of outside writes (Run 27), and where it is not, the state side reads as
+it did before Run 27.
 """
 from __future__ import annotations
 
@@ -125,8 +142,8 @@ import sys
 from pathlib import Path
 
 from .extract import extract
-from .behaviour import START, state_machines
-from . import hiding, plantuml
+from .behaviour import START, _types_on, state_machines
+from . import hiding, plantuml, reader
 from .mermaid import ClassDiagram, DiagramError, ModuleDiagram, StateDiagram, parse
 from .modules import extract_modules
 from .mypy_facts import MypyUnavailable, differences, mypy_facts
@@ -231,7 +248,8 @@ def _coverage(drawn: list[str], in_code: list[str]) -> dict:
 def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
           facts: str | None = None, cross_check: bool | None = None, record: str | None = None,
           notations: str | None = None, cannot_confirm: str | None = None,
-          state_cannot_confirm: str | None = None, state_safety_net: str | None = None) -> dict:
+          state_cannot_confirm: str | None = None, state_safety_net: str | None = None,
+          state_types: str | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
     rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
@@ -265,7 +283,11 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     state_safety_net (state diagrams only): "on" (the default since Run 25): a transition, start arrow
     or label that rests only on a state change the tool cannot vouch for is "cannot confirm", never
     "confirmed"; "off": as before Run 25. SPECTRACER_STATE_SAFETY_NET sets the default. See the module
-    notes here and in behaviour.py."""
+    notes here and in behaviour.py.
+
+    state_types (every kind of diagram, despite the name): "on" (the default since Run 27): the package is read
+    by the Run 27 route (see the module notes); "off": as before Run 27. SPECTRACER_STATE_TYPES sets the default."""
+    state_types = reader.types_mode(state_types)
     notations = notations or os.environ.get("SPECTRACER_NOTATIONS", "all")
     if notations not in ("all", "mermaid"):
         raise ValueError(f"notations must be 'all' or 'mermaid', not {notations!r}")
@@ -273,21 +295,21 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
         # the parser is used directly, so every line number is a line of the PlantUML text
         diagram = plantuml.parse(diagram_text)
         result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml", cannot_confirm, state_cannot_confirm,
-                        state_safety_net)
+                        state_safety_net, state_types)
         result["notation"] = "plantuml"
         result["ignored"] = plantuml.ignored_counts(diagram_text)
         return result
     return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid", cannot_confirm, state_cannot_confirm,
-                  state_safety_net)
+                  state_safety_net, state_types)
 
 
 def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None, cross_check: bool | None,
            record: str | None, notation: str, rule: str | None, state_rule: str | None = None,
-           state_net: str | None = None) -> dict:
+           state_net: str | None = None, types: str = "off") -> dict:
     if isinstance(diagram, ModuleDiagram):
-        return _check_modules(diagram, package_dir)
+        return _check_modules(diagram, package_dir, types)
     if isinstance(diagram, StateDiagram):
-        return _check_states(diagram, package_dir, notation, state_rule, state_net)
+        return _check_states(diagram, package_dir, notation, state_rule, state_net, types)
     uses = uses or os.environ.get("SPECTRACER_USES", "all")
     if uses not in ("all", "annotations"):
         raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
@@ -304,7 +326,7 @@ def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None
     if rule not in ("fine", "coarse"):
         raise ValueError(f"cannot_confirm must be 'fine' or 'coarse', not {rule!r}")
     try:
-        return _check_classes(diagram, package_dir, uses, facts, cross_check, record, notation, rule)
+        return _check_classes(diagram, package_dir, uses, facts, cross_check, record, notation, rule, types)
     except MypyUnavailable as error:        # never a silent fall-back: say why mypy was needed, and both ways out
         if facts == "mypy":
             why = "" if chosen else "mypy is the default source of class links for a class diagram. "
@@ -317,9 +339,9 @@ def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None
 
 def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all",
                    source: str = "ast", cross_check: bool = False, record: str = "all", notation: str = "mermaid",
-                   rule: str = "coarse") -> dict:
-    own = extract(package_dir)
-    from_mypy = mypy_facts(package_dir) if source == "mypy" or cross_check else None
+                   rule: str = "coarse", types: str = "off") -> dict:
+    own = extract(package_dir, types)
+    from_mypy = mypy_facts(package_dir, types=types) if source == "mypy" or cross_check else None
     facts = own if source == "ast" else from_mypy
     compared = differences(own, from_mypy) if cross_check else None
     # Where a link from a class could be hiding, by kind of link: class -> the places.
@@ -336,7 +358,7 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
     if uses == "annotations":
         facts["uses"] = [e for e in facts["uses"] if e["via"] == "annotation"]
     else:       # a call cannot hide an annotation, so call sites count only under the "all" rule
-        mods = extract_modules(package_dir, own)      # call sites are always read by our own code
+        mods = extract_modules(package_dir, own, types)      # call sites are always read by our own code
         owner = {f["id"]: f["class"] for f in mods["functions"]}
         for call in mods["unresolved_calls"]:
             if owner.get(call["from"]):
@@ -363,7 +385,7 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
     }
     split = None
     if rule == "fine":          # under "coarse" the input to Lean is what it was before Run 17
-        split = hiding.Split(hide, payload["code"]["classes"], [tuple(e) for e in payload["code"]["inherits"]], hiding.members(package_dir))
+        split = hiding.Split(hide, payload["code"]["classes"], [tuple(e) for e in payload["code"]["inherits"]], hiding.members(package_dir, types))
         payload["uncertain"]["uses"] = split.anything
         payload["uncertain"]["usesPairs"] = split.pairs
     findings = _lean(payload)
@@ -410,11 +432,13 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
         result["cannot_confirm_why"] = {"uses": why_uses, "worked_out_by": "unproved Python (spectracer.hiding)"}
     if compared is not None:
         result["cross_check"] = compared
+    if own.get("skipped_files"):        # Run 27: files nobody could read; never present with the switch off
+        result["skipped_files"] = own["skipped_files"]
     return result
 
 
-def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
-    facts = extract_modules(package_dir)
+def _check_modules(diagram: ModuleDiagram, package_dir: str | Path, types: str = "off") -> dict:
+    facts = extract_modules(package_dir, types=types)
     ids = [m["id"] for m in facts["modules"]]
     bind = _binder("module", ids)
     bound = {n: bind(diagram.full_names.get(n, n)) for n in diagram.nodes}
@@ -429,6 +453,7 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
     findings = _lean(payload)
     where = {(e["from"], e["to"]): f'{e["file"]}:{e["line"]}' for e in facts["imports"]}
     return {
+        **({"skipped_files": facts["skipped_files"]} if facts.get("skipped_files") else {}),      # Run 27
         "kind": "module",
         "conforms": findings["conforms"],
         "decided_by": "lean",
@@ -444,7 +469,7 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
 
 
 def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str = "mermaid", rule: str | None = None,
-                  net: str | None = None) -> dict:
+                  net: str | None = None, types: str = "off") -> dict:
     """States stand in for classes, transitions for "uses" links, and the start marker is
     one more state. A one-word label is sent as a link from the transition to the method.
     When the state machine has any "unknown" entry, every state (and the start marker) is
@@ -461,11 +486,21 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         raise SubjectNotFound("a state diagram must name its subject in a title line, as 'title Class.field'" if notation == "plantuml" else
                               "a state diagram must name its subject in a title block, as 'title: Class.field'")
     class_name, _, field = diagram.subject.rpartition(".")
-    machines = [m for m in state_machines(package_dir, safety_net=net)
+    machines = [m for m in state_machines(package_dir, safety_net=net, types=types)
                 if m["field"] == field and (m["class"] == class_name or m["class"].split(".")[-1] == class_name)]
     if len(machines) != 1:
         raise SubjectNotFound(f"{len(machines)} state fields in the code match {diagram.subject!r}")
     machine = machines[0]
+    typed = _types_on(types)            # Run 27: in use only where mypy can be used, as in behaviour.py
+    other_names = {drawn: state for drawn, state in machine.get("aliases", {}).items()
+                   if drawn in diagram.states + [name for l in diagram.method_labels for name in (l["from"], l["to"])]}
+    if other_names:                     # Run 27: a drawn second name of an Enum member is read as the state it names
+        same = lambda name: other_names.get(name, name)
+        diagram = StateDiagram(subject=diagram.subject, states=_unique_text(same(s) for s in diagram.states),
+                               initial=_unique_text(same(s) for s in diagram.initial),
+                               transitions=[tuple(t) for t in _unique([same(a), same(b)] for a, b in diagram.transitions)],
+                               method_labels=[dict(l, **{"from": same(l["from"]), "to": same(l["to"])}) for l in diagram.method_labels],
+                               unchecked_labels=diagram.unchecked_labels)
     arrow = lambda a, b: f"{a} --> {b}"
     drawn_start = [START] if diagram.initial else []
     doubt = [f'{u["kind"]} {u["text"]!r} ({u["file"]}:{u["line"]})' for u in machine["unknown"]]
@@ -573,6 +608,13 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         # Each "cannot confirm" label with the unknown entries that could be it. Worked out in this module: unproved Python.
         result["cannot_confirm_why"] = {"labels": why, "worked_out_by": "unproved Python (spectracer.check)"}
         result["state_cannot_confirm_rule"] = rule
+    if typed:                   # Run 27; with "off", or without mypy, a result has none of these keys
+        result["state_types"] = {"rule": "on", "receivers_read_by": "mypy (unproved)", "outside_writes_set_aside": machine.get("set_aside", [])}
+        if other_names:
+            result["state_aliases"] = other_names
+        skipped = reader.skipped_files(package_dir)
+        if skipped:
+            result["skipped_files"] = skipped
     if net == "on":             # Run 25; with "off" a result has none of these keys
         # the rule, and what the code analysis listed as resting on logic it does not follow: no drawn arrow or label was
         # confirmed on the strength of these

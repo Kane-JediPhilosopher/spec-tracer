@@ -234,19 +234,35 @@ class PyparsingThroughTheReportCommand(unittest.TestCase):
                 section("In the code, not in the diagram").count("\n- "), out)
 
     def test_with_the_extractor_it_gives_the_counts_of_run_14(self):
-        arrows, classes, links, omissions, out = self.counts({"SPECTRACER_FACTS": "ast"})
+        # Pinned to the reading before Run 27, which lists two more classes (see the next test).
+        arrows, classes, links, omissions, out = self.counts({"SPECTRACER_FACTS": "ast", "SPECTRACER_STATE_TYPES": "off"})
         self.assertEqual(arrows, "**Drawn arrows:** 52 confirmed, 8 not found, 3 could not be confirmed (unverified).")
         self.assertEqual((classes, links, omissions), (2, 8, 71))
         self.assertIn("by kind: 1 blank name, 7 colour, 1 direction, 3 group, 3 hidden arrow, 2 hide/show, 153 member, 1 note, 1 skinparam.", out)
         self.assertIn("64 of 104 classes drawn.", out)
 
+    def test_with_the_extractor_since_run_27(self):
+        # the same outcomes; one class written under a try and one written inside a function are now among the classes
+        arrows, classes, links, omissions, out = self.counts({"SPECTRACER_FACTS": "ast"})
+        self.assertEqual(arrows, "**Drawn arrows:** 52 confirmed, 8 not found, 3 could not be confirmed (unverified).")
+        self.assertEqual((classes, links, omissions), (2, 8, 71))
+        self.assertIn("64 of 106 classes drawn.", out)
+
     @unittest.skipUnless(available(), f"the pinned pure-Python mypy {PINNED} is not installed")
     def test_with_the_default_source(self):
         # Pinned to the facts of Run 22: Run 23 adds 8 links read from the results of calls (111 becomes 119, see test_helpers.RealCode).
-        arrows, classes, links, omissions, out = self.counts({"SPECTRACER_CALL_RESULTS": "off"})
+        # Pinned also to the reading before Run 27, which lists one more class (see the next test).
+        arrows, classes, links, omissions, out = self.counts({"SPECTRACER_CALL_RESULTS": "off", "SPECTRACER_STATE_TYPES": "off"})
         self.assertEqual(arrows, "**Drawn arrows:** 55 confirmed, 8 not found, 0 could not be confirmed (unverified).")
         self.assertEqual((classes, links, omissions), (2, 8, 111))
         self.assertIn("64 of 105 classes drawn.", out)
+
+    @unittest.skipUnless(available(), f"the pinned pure-Python mypy {PINNED} is not installed")
+    def test_with_the_default_source_since_run_27(self):
+        arrows, classes, links, omissions, out = self.counts({"SPECTRACER_CALL_RESULTS": "off"})
+        self.assertEqual(arrows, "**Drawn arrows:** 55 confirmed, 8 not found, 0 could not be confirmed (unverified).")
+        self.assertEqual((classes, links, omissions), (2, 8, 111))
+        self.assertIn("64 of 106 classes drawn.", out)        # the class written inside a function
 
 
 for _cls in (SameResultAsTheMermaidEquivalent, LabelsAndNames, ReportShowsNotationAndIgnored):

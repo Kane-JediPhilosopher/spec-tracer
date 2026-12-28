@@ -24,6 +24,7 @@ import ast
 import builtins
 from pathlib import Path
 
+from . import reader
 from .extract import _annotation_names, _class_nodes, _dotted, _follow, _imports, _module_name, _Scopes, extract
 
 _BUILTINS = set(dir(builtins))
@@ -56,10 +57,16 @@ def _direct(annotation: ast.expr | None) -> ast.expr | None:
     return annotation if isinstance(annotation, (ast.Name, ast.Attribute)) else None
 
 
-def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
-    """class_facts: the result of extract(root), when the caller already has it."""
+def extract_modules(root: str | Path, class_facts: dict | None = None, types: str | None = None) -> dict:
+    """class_facts: the result of extract(root), when the caller already has it.
+    types (Run 27, see reader.py): "on" (the default) reads through the guarded reader, so that a file that
+    cannot be read is left out and listed under "skipped_files" (the key is there only then); reads
+    getattr(x, "name") as x.name; and also reads the methods of classes written under an if or try and
+    inside functions, each under its class (the call sites of a class inside a function are counted once,
+    with the function around it, as before). "off": exactly as before Run 27."""
     root = Path(root).resolve()
-    class_facts = class_facts or extract(root)
+    wide = reader.types_mode(types) == "on"
+    class_facts = class_facts or extract(root, "on" if wide else "off")
     class_ids = {c["id"] for c in class_facts["classes"]}
     bases: dict[str, list[str]] = {}
     for e in class_facts["inherits"]:
@@ -68,13 +75,16 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
     has_outside_base = {e["from"] for e in class_facts["inherits"] if not e["internal"]}
 
     parsed, modules, scopes = [], {}, {}
-    for path in sorted(root.rglob("*.py")):
+    read, skipped = reader.package_files(root, wide, plain_getattr=wide)
+    more: dict[str, list] = {}              # Run 27: module -> its classes under an if or try, and inside functions
+    for path, text, tree in read:
         module = _module_name(root, path)
-        text = path.read_text(encoding="utf-8")
         rel = path.relative_to(root.parent).as_posix()
         modules[module] = {"id": module, "file": rel, "lines": len(text.splitlines())}
-        parsed.append((module, path.name == "__init__.py", ast.parse(text, filename=str(path)), rel))
+        parsed.append((module, path.name == "__init__.py", tree, rel))
         scopes[module] = _Scopes(text, parsed[-1][2], str(path))
+        plain = {id(node) for _, node in _class_nodes(tree, module)}
+        more[module] = [(cid, node) for cid, node in _class_nodes(tree, module, wide, wide) if id(node) not in plain]
 
     functions: dict[str, dict] = {}
     methods: dict[str, dict[str, str]] = {}
@@ -83,7 +93,7 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
             if isinstance(node, _FUNC):
                 fid = f"{module}.{node.name}"
                 functions[fid] = {"id": fid, "module": module, "class": None, "name": node.name, "file": rel, "line": node.lineno}
-        for cid, node in _class_nodes(tree, module):       # includes classes defined inside classes
+        for cid, node in _class_nodes(tree, module) + more[module]:       # includes classes defined inside classes
             for sub in node.body:
                 if isinstance(sub, _FUNC):
                     fid = f"{cid}.{sub.name}"
@@ -178,7 +188,7 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
             return out
 
         attr_types: dict[str, dict[str, str]] = {}
-        for cid, node in _class_nodes(tree, module):
+        for cid, node in _class_nodes(tree, module) + more[module]:
             known = attr_types.setdefault(cid, {})
             for sub in node.body:
                 if isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
@@ -283,13 +293,13 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
                 return {"hide": "object"} if owner in modules else member     # module.name(): a name of that module we could not resolve
             return member
 
-        def scan(func: ast.FunctionDef | ast.AsyncFunctionDef, fid: str, cid: str | None) -> None:
+        def scan(func: ast.FunctionDef | ast.AsyncFunctionDef, fid: str, cid: str | None, counted: bool = True) -> None:
             local = param_types(func)
             for node in ast.walk(func):
                 if not isinstance(node, ast.Call):
                     continue
                 kind, target = classify(node.func, cid, local)
-                sites[kind] += 1
+                sites[kind] += counted
                 if kind == "internal":
                     calls.setdefault((fid, target), {"from": fid, "to": target, "file": rel, "line": node.lineno})
                 elif kind == "unresolved":
@@ -302,6 +312,10 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
             for sub in node.body:
                 if isinstance(sub, _FUNC):
                     scan(sub, f"{cid}.{sub.name}", cid)
+        for cid, node in more[module]:      # Run 27; a class inside a function was already counted with that function
+            for sub in node.body:
+                if isinstance(sub, _FUNC):
+                    scan(sub, f"{cid}.{sub.name}", cid, not reader.is_local(cid))
 
     order = lambda e: (e["from"], e.get("to", e.get("text", "")), e["line"])
     return {
@@ -314,4 +328,5 @@ def extract_modules(root: str | Path, class_facts: dict | None = None) -> dict:
         "unresolved_calls": sorted(unresolved, key=order),
         "call_sites": sites,
         "dynamic_imports": sorted(dynamic, key=order),
+        **({"skipped_files": skipped} if skipped else {}),      # Run 27; never present with the switch off
     }

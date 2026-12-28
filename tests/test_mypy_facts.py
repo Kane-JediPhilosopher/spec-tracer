@@ -274,6 +274,7 @@ class Unknowns(unittest.TestCase):
 
 @unittest.skipUnless(available(), f"the pinned pure-Python mypy {PINNED} is not installed")
 class CrossCheck(unittest.TestCase):
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_TYPES": "off"})      # the facts before Run 27; what the default gives now: test_types.py (class Repinned)
     def test_lists_links_only_one_source_has(self):
         r = check(uses("Plain", "Engine"), PACKAGE, facts="ast", cross_check=True)      # verdict from the extractor
         self.assertEqual(r["facts_source"], {"tool": "spectracer.extract"})         # until Run 15: no such key

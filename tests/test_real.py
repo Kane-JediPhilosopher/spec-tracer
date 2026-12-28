@@ -124,6 +124,7 @@ class Tinydb(unittest.TestCase):
     """The first drafts from Run 6 (held out then), kept as drawn."""
 
     @AS_AFTER_RUN_22
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_TYPES": "off"})      # the facts before Run 27; what the default gives now: test_types.py (class Repinned)
     def test_class_diagram_has_only_the_true_finding(self):
         r = check((FIXTURES / "tinydb.classes.first-draft.mmd").read_text(encoding="utf-8"), TINYDB)
         # Since Run 8: TinyDB's base is the variable TableBase, which the extractor cannot resolve,

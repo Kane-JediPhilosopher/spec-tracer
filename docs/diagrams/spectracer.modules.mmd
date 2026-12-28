@@ -25,3 +25,11 @@ flowchart LR
     report --> metrics
     report --> summary
     report --> behaviour
+    extract --> reader
+    behaviour --> reader
+    behaviour --> mypy_facts
+    modules --> reader
+    hiding --> reader
+    mypy_facts --> reader
+    summary --> reader
+    check --> reader

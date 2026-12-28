@@ -12,6 +12,23 @@ Facts produced:
   unknown   names that could not be resolved to a class in the package or to an import
 
 A link the extractor cannot resolve is reported under "unknown" and never dropped.
+
+Run 27 (the "types" argument of extract, or SPECTRACER_STATE_TYPES; "on" is the default, "off" is exactly
+the reading before Run 27; see reader.py for the switch):
+  - Files are read through reader.package_files: a file that cannot be read is left out and listed under
+    "skipped_files" (the key is there only when a file was skipped).
+  - getattr(x, "Name") with a constant name is read as x.Name.
+  - Classes written inside functions are listed, named as Python names them
+    (module.function.<locals>.Name), and so are classes written under a compound statement (if, try, with,
+    for, while, match) at the top of a file or in a class body. Code inside such a class also counts for
+    the classes written around it, as code of a class inside a class always did.
+  - A name that a function binds exactly once, by a class statement, is read as that class where the
+    function's code (or code nested in it) uses it. A local name bound in any other way is not a class
+    here, as before.
+  - Never counted, and listed under "unknown" with a "why": the links of a class whose id is defined more
+    than once ("class defined more than once": which definition holds is decided when the program runs),
+    and a link to a class written under a compound statement whose name is bound more than once in the
+    module or class body that owns it ("name bound more than once").
 """
 from __future__ import annotations
 
@@ -21,6 +38,8 @@ import json
 import symtable
 import sys
 from pathlib import Path
+
+from . import reader
 
 _BUILTINS = set(dir(builtins)) | {"None", "Self"}
 
@@ -191,8 +210,10 @@ def _follow(full: str, known, all_imports: dict[str, dict[str, str]]) -> str:
     return full
 
 
-def _class_nodes(tree: ast.Module, module: str) -> list[tuple[str, ast.ClassDef]]:
-    """Every class in a module as (id, node), including classes defined inside classes."""
+def _class_nodes(tree: ast.Module, module: str, blocks: bool = False, local: bool = False,
+                 owners: dict[int, list[ast.stmt]] | None = None) -> list[tuple[str, ast.ClassDef]]:
+    """Every class in a module as (id, node), including classes defined inside classes.
+    blocks, local, owners (Run 27): see reader.class_nodes; the classes they add come after the others."""
     out = []
     todo = [(module, n) for n in tree.body if isinstance(n, ast.ClassDef)]
     while todo:
@@ -200,24 +221,60 @@ def _class_nodes(tree: ast.Module, module: str) -> list[tuple[str, ast.ClassDef]
         cid = f"{prefix}.{node.name}"
         out.append((cid, node))
         todo += [(cid, n) for n in node.body if isinstance(n, ast.ClassDef)]
+    if blocks or local:
+        have = {id(node) for _, node in out}
+        out += [(cid, node) for cid, node in reader.class_nodes(tree, module, blocks, local, owners) if id(node) not in have]
     return out
 
 
-def extract(root: str | Path) -> dict:
+TWICE_DEFINED = "class defined more than once"
+TWICE_BOUND = "name bound more than once"
+
+
+def extract(root: str | Path, types: str | None = None) -> dict:
+    """types: the switch of Run 27 (see the module notes and reader.py); None reads SPECTRACER_STATE_TYPES."""
     root = Path(root).resolve()
-    files = sorted(p for p in root.rglob("*.py"))
+    wide = reader.types_mode(types) == "on"
+    files, skipped = reader.package_files(root, wide, plain_getattr=wide)
     parsed = []
     classes: dict[str, dict] = {}
     scopes: dict[str, _Scopes] = {}
-    for path in files:
+    listed: dict[str, list[tuple[str, ast.ClassDef]]] = {}      # module -> its classes
+    twice: set[str] = set()                 # Run 27: ids defined more than once
+    shaky: set[str] = set()                 # Run 27: classes under a compound statement whose name is bound more than once
+    local_classes: dict[tuple[int, str], str] = {}      # Run 27: (id of a function's body, name) -> the class written there
+    plain_ids: set[str] = set()             # the classes listed before Run 27
+    parents: dict[str, dict[int, ast.AST]] = {}
+    for path, text, tree in files:
         module = _module_name(root, path)
-        text = path.read_text(encoding="utf-8")
-        tree = ast.parse(text, filename=str(path))
         scopes[module] = _Scopes(text, tree, str(path))
         rel = path.relative_to(root.parent).as_posix()
         parsed.append((module, path.name == "__init__.py", tree, rel))
-        for cid, node in _class_nodes(tree, module):
+        owners: dict[int, list[ast.stmt]] = {}
+        listed[module] = _class_nodes(tree, module, wide, wide, owners)
+        plain = {id(node) for _, node in _class_nodes(tree, module)} if wide else set()
+        counts: dict[int, dict[str, int]] = {}
+        for cid, node in listed[module]:
+            if not wide or id(node) in plain:
+                if cid in classes and cid not in plain_ids:
+                    twice.add(cid)          # written once at the top and once more under an if or try
+                    continue
+                plain_ids.add(cid)
+                classes[cid] = {"id": cid, "name": node.name, "file": rel, "line": node.lineno}      # as before Run 27
+                continue
+            if cid in classes:
+                twice.add(cid)
+                continue                    # the first definition gives the file and line
             classes[cid] = {"id": cid, "name": node.name, "file": rel, "line": node.lineno}
+            scope = owners[id(node)]
+            if id(scope) not in counts:
+                counts[id(scope)] = reader.bindings(scope)
+            if counts[id(scope)].get(node.name) != 1:
+                shaky.add(cid)
+            elif cid.endswith(f".<locals>.{node.name}"):
+                local_classes[(id(scope), node.name)] = cid
+        if wide:
+            parents[module] = reader.enclosing(tree)
 
     inherits, uses, unknown = [], [], []
     all_imports = {module: _imports(tree, module, is_package) for module, is_package, tree, _ in parsed}
@@ -242,16 +299,51 @@ def extract(root: str | Path) -> dict:
                 targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
                 local_names |= {t.id for t in targets if isinstance(t, ast.Name)}
 
+        def doubted(full: str) -> bool:
+            """Run 27: a class under a compound statement whose name is bound more than once where it is written,
+            a class with two definitions, or a class written inside one of those."""
+            return any(full == bad or full.startswith(bad + ".") for bad in shaky | twice) if wide else False
+
+        def local_class(at: ast.AST | None, head: str) -> str | None:
+            """Run 27. The class that a local name stands for at a node: the function that binds the name binds
+            it exactly once, by a class statement. "" when it binds it more than once and one of the bindings
+            is a class statement; None for any other local name."""
+            node = at
+            while node is not None:
+                node = parents[module].get(id(node))
+                if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                    if any(isinstance(n, ast.Name) and n.id == head for g in node.generators for n in ast.walk(g.target)):
+                        return None
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    args = node.args
+                    if head in {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]}:
+                        return None
+                    bound_here = reader.bindings(node.body) if not isinstance(node, ast.Lambda) else {}
+                    if head in bound_here:
+                        if bound_here[head] == 1:
+                            return local_classes.get((id(node.body), head))
+                        return "" if any(isinstance(n, ast.ClassDef) and n.name == head for n in ast.walk(node)) else None
+            return None
+
         def resolve(name: str, at: ast.AST | None = None) -> tuple[str, str]:
             """at: the node where the name is written; its scope decides what the name is bound to."""
             head, _, rest = name.partition(".")
             bound = scopes[module].binding(at, head)
             if bound == "local":         # a variable of a function, whatever class shares its name
+                found = local_class(at, head) if wide else None
+                if found == "":          # Run 27: bound more than once in its function, and one binding is a class
+                    return "doubted", name
+                if found and (f"{found}.{rest}" if rest else found) in classes:
+                    return "internal", f"{found}.{rest}" if rest else found
                 return "unknown", name
             if bound == "global" and f"{module}.{name}" in classes:
+                if doubted(f"{module}.{name}"):
+                    return "doubted", name
                 return "internal", f"{module}.{name}"
             if head in imports[bound == "import"]:
                 full = _follow(imports[bound == "import"][head] + (f".{rest}" if rest else ""), classes, all_imports)
+                if full in classes and doubted(full):
+                    return "doubted", name
                 return ("internal" if full in classes else "external"), full
             if head in _BUILTINS:
                 return "builtin", name
@@ -259,15 +351,23 @@ def extract(root: str | Path) -> dict:
                 return "local", name
             return "unknown", name
 
-        for cid, node in _class_nodes(tree, module):
+        for cid, node in listed[module]:
+            if cid in twice:                # Run 27: which definition holds is decided when the program runs
+                for kind in ("inherits", "uses"):
+                    entry = {"from": cid, "kind": kind, "text": node.name, "file": rel, "line": node.lineno, "why": TWICE_DEFINED}
+                    if entry not in unknown:
+                        unknown.append(entry)
+                continue
             for base in node.bases:
                 # Parent[str] inherits from Parent: the part in brackets only fills in type parameters
                 name = _dotted(base.value if isinstance(base, ast.Subscript) else base)
                 if name is None:
                     unknown.append({"from": cid, "kind": "inherits", "text": ast.unparse(base), "file": rel, "line": base.lineno})
                     continue
-                kind, full = resolve(name)
-                if kind in ("unknown", "local"):     # "local": a module-level variable, so the real base is not known here
+                kind, full = resolve(name, base) if reader.is_local(cid) else resolve(name)
+                if kind == "doubted":
+                    unknown.append({"from": cid, "kind": "inherits", "text": name, "file": rel, "line": base.lineno, "why": TWICE_BOUND})
+                elif kind in ("unknown", "local"):     # "local": a module-level variable, so the real base is not known here
                     unknown.append({"from": cid, "kind": "inherits", "text": name, "file": rel, "line": base.lineno})
                 elif kind != "builtin":
                     inherits.append({"from": cid, "to": full, "internal": kind == "internal", "file": rel, "line": base.lineno})
@@ -288,6 +388,8 @@ def extract(root: str | Path) -> dict:
                             uses.append({"from": cid, "to": full, "via": "annotation", "file": rel, "line": ann.lineno})
                         elif kind == "unknown":
                             unknown.append({"from": cid, "kind": "uses", "text": name, "file": rel, "line": ann.lineno})
+                        elif kind == "doubted":
+                            unknown.append({"from": cid, "kind": "uses", "text": name, "file": rel, "line": ann.lineno, "why": TWICE_BOUND})
             # references by value inside the class body: Other(...), default = Other, raise Other(...)
             consumed: set[int] = set()
             for stmt in node.body:
@@ -298,6 +400,10 @@ def extract(root: str | Path) -> dict:
                     if name is None:
                         continue
                     kind, full = resolve(name, sub)
+                    if kind == "doubted":
+                        entry = {"from": cid, "kind": "uses", "text": name, "file": rel, "line": sub.lineno, "why": TWICE_BOUND}
+                        if entry not in unknown:
+                            unknown.append(entry)
                     if kind != "internal":
                         continue
                     inner = sub          # in Outer.Inner the "Outer" in front is not a use of Outer
@@ -335,6 +441,7 @@ def extract(root: str | Path) -> dict:
         "inherits": sorted(inherits, key=key),
         "uses": sorted(uses, key=key),
         "unknown": sorted(unknown, key=key),
+        **({"skipped_files": skipped} if skipped else {}),      # Run 27; never present with the switch off
     }
 
 

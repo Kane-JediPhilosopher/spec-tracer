@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from . import reader
 from .extract import _class_nodes, _module_name
 
 NAME, OBJECT, MEMBER = "name", "object", "member"
@@ -92,14 +93,16 @@ def _members(node: ast.ClassDef) -> set[str]:
     return names
 
 
-def members(root: str | Path) -> dict[str, set[str]]:
-    """class id -> the names it defines, for every class the syntax tree lists (the extractor's classes)."""
+def members(root: str | Path, types: str | None = None) -> dict[str, set[str]]:
+    """class id -> the names it defines, for every class the syntax tree lists (the extractor's classes).
+    types (Run 27, see reader.py): "on" reads through the guarded reader and also lists the classes written
+    inside functions and under an if or try; a class with two definitions defines the names of both."""
     root = Path(root).resolve()
+    wide = reader.types_mode(types) == "on"
     out: dict[str, set[str]] = {}
-    for path in sorted(root.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for cid, node in _class_nodes(tree, _module_name(root, path)):
-            out[cid] = _members(node)
+    for path, _, tree in reader.package_files(root, wide)[0]:
+        for cid, node in _class_nodes(tree, _module_name(root, path), wide, wide):
+            out[cid] = _members(node) | out.get(cid, set()) if wide else _members(node)
     return out
 
 

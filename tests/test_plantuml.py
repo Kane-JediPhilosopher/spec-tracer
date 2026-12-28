@@ -3,9 +3,11 @@
 The real file, pyparsing's own docs/pyparsing_class_diagram.puml (MIT), is not kept in this
 repository; it is read from .external/pyparsing and those tests are skipped when it is absent.
 """
+import os
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from spectracer import mermaid, plantuml
 from spectracer.check import AmbiguousName, SubjectNotFound, check
@@ -464,6 +466,7 @@ class PyparsingPublishedDiagram(unittest.TestCase):
         # "class globals { ... }" is a class to PlantUML; the transcription dropped it as a pseudo-class
         self.assertEqual(sorted(set(d.classes) - set(self.by_hand.classes)), ["globals"])
 
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_TYPES": "off"})      # the facts before Run 27; what the default gives now: test_types.py (class Repinned)
     def test_check_outcome(self):
         package = PYPARSING / "pyparsing"
         # Pinned to the extractor (Run 15): these are Run 14's recorded numbers, measured with it.

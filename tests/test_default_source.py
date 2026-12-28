@@ -197,6 +197,7 @@ class DefaultSourceOnThePinnedFixtures(unittest.TestCase):
 
     @unittest.skipUnless((ROOT / ".external" / "pyparsing" / "docs" / "pyparsing_class_diagram.puml").exists(), "pyparsing is not fetched")
     @mock.patch.dict(os.environ, {"SPECTRACER_CALL_RESULTS": "off"})      # the facts of Run 22; since Run 23: test_helpers.RealCode
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_TYPES": "off"})      # the facts before Run 27; what the default gives now: test_types.py (class Repinned)
     def test_pyparsing_published_diagram(self):
         # Under the extractor (test_plantuml, Run 14): 52 confirmed, 8 not found, 3 cannot confirm, 71 omissions.
         pyparsing = ROOT / ".external" / "pyparsing"
