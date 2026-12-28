@@ -40,6 +40,55 @@ cannot_confirm="coarse" (or SPECTRACER_CANNOT_CONFIRM=coarse) restores the rule 
 doubt in A makes every false "uses" arrow from A "cannot confirm". Inheritance arrows, module
 diagrams and state diagrams always use the coarse rule.
 
+State diagrams: what can be "cannot confirm" (Run 21). The switch is the state_cannot_confirm argument of
+check, or the environment variable SPECTRACER_STATE_CANNOT_CONFIRM:
+  "arrows"  exactly as before Run 21: only a drawn transition can be "cannot confirm". A drawn state that
+            is not a state of the code, and a method label with no fact behind it, are always errors.
+  "all"     (the default) two more things the tool knows it did not read are "cannot confirm" too:
+    (a) A drawn state that names a member of the field's Enum which the tool listed as unread (the
+        machine's "unread_members": names bound in the Enum's body by a statement it could not read). It
+        is listed under "cannot_confirm_states", not under hallucinations. Such a state counts as one
+        that may exist, so a drawn transition from or to it follows the ordinary rule for transitions
+        (a machine with unread members always has an "unknown" entry, so it is "cannot confirm").
+        A drawn state that is neither a state of the code nor an unread member is still an error.
+    (b) A method label "A --> B : m" with no fact behind it, when A and B are states of the code (or
+        unread members, or the start marker) and some "unknown" entry of the state machine could be
+        method m making a transition. It is listed under cannot_confirm "labels". The exact rule, by
+        the kind of the unknown entry:
+          write, setattr, nested-write, recursion, property-write
+              The analysis met this while following one method (an unreadable value written, or a call
+              chain it gave up on), and the entry names that method. It can make the label uncertain
+              only when the label names the same method: entry["method"] == m.
+          subclass-write, outside-write, property-not-linked
+              A write the analysis did not follow at all (in a subclass, on another object, or through
+              a property it did not link). It does not know which method leads to that write, so the
+              entry can make any label uncertain.
+          initial, enum-member
+              Never. "initial" is about the state at creation, not about a method. "enum-member" is a
+              statement in the Enum's body; each write of such a member is listed again as its own
+              "write" entry under its method.
+          any other kind (none exists today)
+              Treated like subclass-write: any label. A new kind must not turn doubt into an error.
+        The value written is not looked at: an unknown entry could be a write of any state, so a label
+        on any transition between existing states can be made uncertain by it. A label on a transition
+        whose state does not exist is still an error, and so is a label with no such doubt.
+  Lean still gives every verdict. Python's part is the encoding, and the lists of what is uncertain,
+  which are unproved Python as in hiding.py. The encoding: the "inherits" channel of the Lean program
+  (coarse rule: a link with no fact is "cannot confirm" when both its ends are among the code's elements
+  and its start is listed as uncertain) carries two kinds of link, named so that neither can be a drawn
+  name (each name holds a line break, which a drawn name never does):
+    a label    "label\n[A, B, m]" to "method\nm"; a fact for each transition the code makes by m. The start
+               is put among the code's elements when A and B exist or may exist, and is listed as
+               uncertain when an unknown entry could be m by the rule above.
+    a state    "state\nS" to "state\n"; a fact for each state of the code. The start is among the code's
+               elements for states and unread members, and is uncertain for unread members.
+  Unread members are also added to the code's elements, so that Lean does not call the drawn state
+  missing outright; its outcome is the outcome of its "state" link. Python checks that the two ways Lean
+  reports a missing state agree and stops if they do not.
+  A result under "all" also has "label_outcomes" (labels by outcome), "cannot_confirm_why" (each
+  uncertain label with the unknown entries that could be it), "cannot_confirm_states_because" and
+  "state_cannot_confirm_rule". Under "arrows" a result is byte for byte what it was before Run 21.
+
 Class links (inherits, uses) come from mypy by default (see mypy_facts.py); mypy must be installed,
 and there is no fall-back when it is not. With facts="ast" (or SPECTRACER_FACTS=ast) they come from
 spectracer.extract, as they did by default before 2026-12-23 (Run 15). A class-diagram result names
@@ -60,6 +109,11 @@ from . import hiding, plantuml
 from .mermaid import ClassDiagram, DiagramError, ModuleDiagram, StateDiagram, parse
 from .modules import extract_modules
 from .mypy_facts import MypyUnavailable, differences, mypy_facts
+
+_STATE_RULES = ("all", "arrows")
+# Run 21: how an "unknown" entry of a state machine bears on a method label, by its kind (see the module notes).
+_BY_ITS_METHOD = ("write", "setattr", "nested-write", "recursion", "property-write")
+_NEVER_A_METHOD = ("initial", "enum-member")
 
 _DEFAULT_CHECKER = Path(__file__).resolve().parents[2] / "lean" / ".lake" / "build" / "bin" / "spectracer-check"
 
@@ -135,6 +189,14 @@ def _because(doubt: dict[str, list[str]], edges: list[list[str]]) -> dict[str, l
     return {start: doubt[start] for start in sorted({e[0] for e in edges}) if start in doubt}
 
 
+def _could_be(label: str, unknown: list[dict]) -> list[dict]:
+    """The "unknown" entries of a state machine that could be the method named by a label making a
+    transition (Run 21). An entry met while following one method counts only for that method; an entry
+    for a write the analysis did not follow counts for any; "initial" and "enum-member" never count."""
+    return [u for u in unknown if u["kind"] not in _NEVER_A_METHOD
+            and (u["kind"] not in _BY_ITS_METHOD or u["method"] == label)]
+
+
 def _coverage(drawn: list[str], in_code: list[str]) -> dict:
     present = set(in_code)
     return {
@@ -146,7 +208,8 @@ def _coverage(drawn: list[str], in_code: list[str]) -> dict:
 
 def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
           facts: str | None = None, cross_check: bool | None = None, record: str | None = None,
-          notations: str | None = None, cannot_confirm: str | None = None) -> dict:
+          notations: str | None = None, cannot_confirm: str | None = None,
+          state_cannot_confirm: str | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
     rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
@@ -170,26 +233,31 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     cannot_confirm (class diagrams only): "fine" (the default since Run 17): a false "uses" arrow A
     to B is "cannot confirm" only if a doubt in A could hide a link to B; "coarse": any doubt in A
     does, as before Run 17. SPECTRACER_CANNOT_CONFIRM sets the default. The result names the rule
-    under "cannot_confirm_rule" (left out for "coarse" under record="legacy")."""
+    under "cannot_confirm_rule" (left out for "coarse" under record="legacy").
+
+    state_cannot_confirm (state diagrams only): "all" (the default since Run 21): a drawn state that is
+    an unread member of the Enum, and a method label that an unknown entry of the state machine could
+    explain, are "cannot confirm"; "arrows": only transitions can be, as before Run 21.
+    SPECTRACER_STATE_CANNOT_CONFIRM sets the default. See the module notes for the exact rule."""
     notations = notations or os.environ.get("SPECTRACER_NOTATIONS", "all")
     if notations not in ("all", "mermaid"):
         raise ValueError(f"notations must be 'all' or 'mermaid', not {notations!r}")
     if notations == "all" and is_plantuml(diagram_text):
         # the parser is used directly, so every line number is a line of the PlantUML text
         diagram = plantuml.parse(diagram_text)
-        result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml", cannot_confirm)
+        result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml", cannot_confirm, state_cannot_confirm)
         result["notation"] = "plantuml"
         result["ignored"] = plantuml.ignored_counts(diagram_text)
         return result
-    return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid", cannot_confirm)
+    return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid", cannot_confirm, state_cannot_confirm)
 
 
 def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None, cross_check: bool | None,
-           record: str | None, notation: str, rule: str | None) -> dict:
+           record: str | None, notation: str, rule: str | None, state_rule: str | None = None) -> dict:
     if isinstance(diagram, ModuleDiagram):
         return _check_modules(diagram, package_dir)
     if isinstance(diagram, StateDiagram):
-        return _check_states(diagram, package_dir, notation)
+        return _check_states(diagram, package_dir, notation, state_rule)
     uses = uses or os.environ.get("SPECTRACER_USES", "all")
     if uses not in ("all", "annotations"):
         raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
@@ -345,11 +413,16 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path) -> dict:
     }
 
 
-def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str = "mermaid") -> dict:
+def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str = "mermaid", rule: str | None = None) -> dict:
     """States stand in for classes, transitions for "uses" links, and the start marker is
     one more state. A one-word label is sent as a link from the transition to the method.
     When the state machine has any "unknown" entry, every state (and the start marker) is
-    uncertain for transitions. A label is never uncertain: a label with no fact is an error."""
+    uncertain for transitions. Under rule "arrows" a label is never uncertain: a label with no fact
+    is an error, and so is every drawn state that is not a state of the code. Under "all" (Run 21) a
+    label and a state can be "cannot confirm" as well; see the module notes."""
+    rule = rule or os.environ.get("SPECTRACER_STATE_CANNOT_CONFIRM") or "all"
+    if rule not in _STATE_RULES:
+        raise ValueError(f"state_cannot_confirm must be one of {_STATE_RULES}, not {rule!r}")
     if not diagram.subject or "." not in diagram.subject:
         raise SubjectNotFound("a state diagram must name its subject in a title line, as 'title Class.field'" if notation == "plantuml" else
                               "a state diagram must name its subject in a title block, as 'title: Class.field'")
@@ -376,7 +449,38 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         "uncertain": {"inherits": [], "uses": machine["states"] + [START] if doubt else []},
     }
     payload["code"]["uses"] = [list(e) for e in payload["code"]["uses"]]
+    said = {id(u): d for u, d in zip(machine["unknown"], doubt)}
+    wrong_labels = None
+    if rule == "all":           # Run 21: labels and states can be "cannot confirm"; Lean decides from these lists
+        drawn_names = diagram.states + [l[key] for l in diagram.method_labels for key in ("from", "to", "label")]
+        if any("\n" in name for name in drawn_names):
+            raise ValueError("a state or method name in a diagram cannot hold a line break")
+        unread = [name for name in machine.get("unread_members", []) if name not in machine["states"]]
+        possible = machine["states"] + [START] + unread             # states that exist or may exist
+        state_link = lambda s: [f"state\n{json.dumps(s)}", "state\n"]
+        label_link = lambda a, b, m: [f"label\n{json.dumps([a, b, m])}", f"method\n{json.dumps(m)}"]
+        drawn_labels = [(label_link(l["from"], l["to"], l["label"]), l) for l in diagram.method_labels]
+        could = [_could_be(l["label"], machine["unknown"]) for _, l in drawn_labels]
+        payload["diagram"]["inherits"] = [link for link, _ in drawn_labels] + [state_link(s) for s in diagram.states]
+        payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in machine["transitions"]]
+                                       + [state_link(s) for s in machine["states"]])
+        payload["code"]["classes"] = _unique_text(
+            possible + [state_link(s)[0] for s in machine["states"] + unread] + ["state\n"]
+            + [link[1] for link, _ in drawn_labels]
+            + [link[0] for link, l in drawn_labels if l["from"] in possible and l["to"] in possible])
+        payload["uncertain"] = {
+            "inherits": _unique_text([state_link(s)[0] for s in unread] + [link[0] for (link, _), why in zip(drawn_labels, could) if why]),
+            "uses": possible if doubt or unread else []}
     findings = _lean(payload)
+    if rule == "all":
+        label_of = {tuple(link): [arrow(l["from"], l["to"]), l["label"]] for link, l in drawn_labels}
+        state_of = {tuple(state_link(s)): s for s in diagram.states}
+        pick = lambda edges, table: [table[tuple(e)] for e in edges if tuple(e) in table]
+        wrong_labels = pick(findings["hallucinatedInherits"], label_of)
+        unsure_labels = pick(findings["cannotConfirmInherits"], label_of)
+        unsure_states = pick(findings["cannotConfirmInherits"], state_of)
+        if set(pick(findings["hallucinatedInherits"], state_of)) != set(findings["hallucinatedClasses"]):
+            raise RuntimeError("the Lean checker reported the drawn states that are not in the code in two ways that disagree")
     made_by: dict[tuple, list] = {}
     for t in machine["transitions"]:
         made_by.setdefault((t["from"], t["to"]), []).append(t)
@@ -385,7 +489,7 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         makers = made_by.get(tuple(edge), [])
         omitted.append({"edge": edge, "at": f'{makers[0]["file"]}:{makers[0]["line"]}' if makers else f'{machine["file"]}:{machine["line"]}',
                         "by": sorted({t["method"] for t in makers}) or ["__init__"]})
-    return {
+    result = {
         "kind": "state",
         "subject": {"class": machine["class"], "field": machine["field"], "enum": machine["enum"]},
         "conforms": findings["conforms"],
@@ -393,7 +497,7 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         "hallucinations": {
             "states": findings["hallucinatedClasses"],
             "transitions": findings["hallucinatedUses"],
-            "labels": findings["hallucinatedInherits"],
+            "labels": findings["hallucinatedInherits"] if wrong_labels is None else wrong_labels,
         },
         "cannot_confirm": {"transitions": findings["cannotConfirmUses"]},
         "cannot_confirm_because": {"transitions": {e[0]: doubt for e in findings["cannotConfirmUses"]}},
@@ -404,6 +508,22 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         "coverage": _coverage(diagram.states, machine["states"]),
         "code_transitions": machine["transitions"],
     }
+    if rule == "all":
+        why = [{"label": label_of[tuple(link)], "because": [said[id(u)] for u in entries]}
+               for (link, _), entries in zip(drawn_labels, could) if label_of[tuple(link)] in unsure_labels]
+        result["cannot_confirm"]["labels"] = unsure_labels
+        result["cannot_confirm_because"]["labels"] = {
+            drawn: _unique_text(d for w in why if w["label"][0] == drawn for d in w["because"]) for drawn in _unique_text(w["label"][0] for w in why)}
+        # A drawn state that is an unread member of the Enum: unverified, neither an error nor checked.
+        result["cannot_confirm_states"] = unsure_states
+        result["cannot_confirm_states_because"] = {s: [said[id(u)] for u in machine["unknown"] if u["kind"] == "enum-member"]
+                                                   for s in _unique_text(unsure_states)}
+        result["label_outcomes"] = {"confirmed": len(pick(findings["confirmedInherits"], label_of)),
+                                    "not_found": len(wrong_labels), "cannot_confirm": len(unsure_labels)}
+        # Each "cannot confirm" label with the unknown entries that could be it. Worked out in this module: unproved Python.
+        result["cannot_confirm_why"] = {"labels": why, "worked_out_by": "unproved Python (spectracer.check)"}
+        result["state_cannot_confirm_rule"] = rule
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -164,7 +164,8 @@ class ModuleArrows(unittest.TestCase):
 class StateArrows(unittest.TestCase):
     def test_confirmed_transitions(self):
         for text in (LAMP, DIMMER):
-            r = check(text, PACKAGE)
+            # pinned to the result of before Run 21, which lists transitions only; the result of the new default is in test_state_doubt.py
+            r = check(text, PACKAGE, state_cannot_confirm="arrows")
             self.assertTrue(r["conforms"], r)
             self.assertEqual(r["outcomes"]["not_found"] + r["outcomes"]["cannot_confirm"], 0)
             self.assertEqual(r["cannot_confirm"], {"transitions": []})
@@ -192,7 +193,8 @@ class StateArrows(unittest.TestCase):
         self.assertEqual(r["cannot_confirm"]["transitions"], [])
 
     def test_method_label_with_no_fact_is_an_error_even_when_the_transition_cannot_be_confirmed(self):
-        r = check(DIMMER + "    ON --> BROKEN : restore\n", PACKAGE)
+        # pinned to the rule of before Run 21; the outcome under the new default is in test_state_doubt.py
+        r = check(DIMMER + "    ON --> BROKEN : restore\n", PACKAGE, state_cannot_confirm="arrows")
         self.assertFalse(r["conforms"])
         self.assertEqual(r["cannot_confirm"]["transitions"], [["ON", "BROKEN"]])
         self.assertEqual(r["hallucinations"]["labels"], [["ON --> BROKEN", "restore"]])

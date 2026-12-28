@@ -1,0 +1,8 @@
+---
+title: Pump.valve
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/doubt/.
+    [*] --> IDLE
+    IDLE --> OPEN : run
+    OPEN --> SHUT : trip

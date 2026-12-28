@@ -1,0 +1,8 @@
+---
+title: Crossing.signal
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/doubt/.
+    [*] --> STOP
+    STOP --> STOP : halt
+    STOP --> GO : release

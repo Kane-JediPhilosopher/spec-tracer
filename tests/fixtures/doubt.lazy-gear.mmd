@@ -1,0 +1,9 @@
+---
+title: Lazy.gear
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/doubt/.
+    IDLE --> OPEN : start
+    OPEN --> OPEN : start
+    SHUT --> OPEN : start
+    OPEN --> SHUT : stop

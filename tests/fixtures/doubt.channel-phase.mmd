@@ -1,0 +1,8 @@
+---
+title: Channel.phase
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/doubt/.
+    [*] --> IDLE
+    IDLE --> OPEN : handshake
+    OPEN --> SHUT : shut
