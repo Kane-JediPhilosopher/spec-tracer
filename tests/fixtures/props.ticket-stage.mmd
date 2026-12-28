@@ -1,0 +1,8 @@
+---
+title: Ticket.stage
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/props/.
+    [*] --> NEW
+    NEW --> ACTIVE : start
+    ACTIVE --> DONE : finish

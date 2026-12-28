@@ -1,0 +1,9 @@
+---
+title: Player._mode
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/props/.
+    [*] --> stopped
+    stopped --> playing : play
+    stopped --> stopped : stop
+    playing --> stopped : stop

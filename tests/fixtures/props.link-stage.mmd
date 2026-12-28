@@ -1,0 +1,9 @@
+---
+title: Link.stage
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/props/.
+    [*] --> NEW
+    NEW --> ACTIVE : connect
+    NEW --> DONE : hang_up
+    ACTIVE --> DONE : hang_up

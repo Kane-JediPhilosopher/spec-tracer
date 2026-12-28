@@ -1,0 +1,10 @@
+---
+title: Relay.stage
+---
+stateDiagram-v2
+    %% Hand-written from reading tests/fixtures/props/.
+    [*] --> NEW
+    NEW --> DONE : trip
+    NEW --> NEW : reset
+    ACTIVE --> NEW : reset
+    DONE --> NEW : reset

@@ -79,6 +79,64 @@ or the environment variable SPECTRACER_STATE_ENUMS:
       the package, or is bound again in the body of any subclass.
   The switch has no effect when the values switch is "enum": that setting is
   exactly the behaviour before Run 18.
+
+State fields behind a property (Run 20). The switch is the "properties" argument of
+state_machines, or the environment variable SPECTRACER_STATE_PROPERTIES:
+  "off"     exactly as before Run 20: a property and the attribute it returns are two
+            unrelated names;
+  "strict"  (the default) when a class body defines a property whose getter does nothing
+            but return one attribute of the object,
+                @property
+                def state(self):
+                    return self._state
+            the property and the attribute are one state field: a test of either name
+            narrows the state, and a write to either name is a write of the field.
+            - A write to the attribute is read as any write was before.
+            - A write through the property (self.state = X) is a plain write only when
+              the property has a setter that is one plain assignment and nothing else
+              (a docstring apart):
+                  @state.setter
+                  def state(self, value):
+                      self._state = value
+              That setter is then not an entry point of its own; each use of it is read
+              where it is written. With any other setter, or with none, every write
+              through the property is an "unknown" entry of kind "property-write" (the
+              state after it is taken to be any state), and such a setter is still
+              analysed as a method named after the property, as it was before.
+            - A write to either name from a subclass or from outside the class is listed
+              under "unknown" (kinds "subclass-write", "outside-write"), as before for
+              the one name.
+            Not linked, so both names are read as before Run 20:
+            - a getter that is anything else (it computes, tests, calls, counts, or
+              returns an attribute of another object), or carries any decorator other
+              than exactly @property, or takes more than self; "property" bound again in
+              the module or the class body;
+            - the property's name bound in the class body by anything besides the getter
+              and one setter decorated exactly @name.setter (a deleter, a second
+              definition, an assignment), or bound in the body of a subclass; the
+              attribute's name defined in the class body by def or class;
+            - two or more properties of the class returning the same attribute: none of
+              them is linked, and every state machine of the class on one of those names
+              gets an "unknown" entry of kind "property-not-linked" saying so.
+            Only the class that defines the property is read this way; a subclass that
+            inherits the property keeps the reading it had before.
+  "loose"   as "strict", and a setter is also taken as a plain write when it holds, beside
+            its one assignment "self._state = value" (a direct statement of the body, value
+            being the setter's parameter), only expression statements and "if" statements
+            made of them, in which: no name is bound; "self" appears only as "self.name" being
+            read, with no name starting with two underscores; no method of self is called
+            (self.log.debug(...) calls a method of a field, which the analysis ignores
+            everywhere); and there is no lambda, yield or await. The property entry of the
+            machine then says setter "quiet". Not the default: the Run 20 bar asks that a
+            setter doing anything besides one plain assignment makes writes unknown.
+  A linked field is listed once. Its "field" is the name the class writes state values
+  under (the property's name when it writes under both), and the machine has a "property"
+  entry: {"property": name, "attribute": name, "setter": "none", "plain", "quiet" or
+  "other"}. So that a diagram can name the field either way without check.py changing, the
+  "field" value of a linked machine is a str that also compares equal to the other name
+  (see _Field); it is written to JSON as the plain first name.
+  The switch has no effect when the values switch is "enum". slice_field and effects are
+  unchanged: they still read one name.
 """
 from __future__ import annotations
 
@@ -96,6 +154,7 @@ _UNSET = "<unset>"
 START = "[*]"
 _VALUE_MODES = ("enum", "named")
 _ENUM_MODES = ("plain", "full")
+_PROPERTY_MODES = ("off", "strict", "loose")
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
@@ -173,21 +232,159 @@ def effects(root: str | Path) -> dict:
     return out
 
 
-def _setattr_on_self(call: ast.AST, field: str) -> bool:
-    """setattr(self, "field", ...), or setattr(self, <a name that cannot be read>, ...)."""
+class _Field(str):
+    """The name of a state field that has a second name (Run 20): the property, or the attribute
+    behind it. It is the first name in every way (text, hash, order, JSON), and also compares equal
+    to the second, so that "machine['field'] == name" finds the field under either name."""
+
+    def __new__(cls, name: str, other: str | None = None):      # other is optional only so that copying works
+        self = super().__new__(cls, name)
+        self.other = other
+        return self
+
+    def __eq__(self, value):
+        return str.__eq__(self, value) is True or (self.other is not None and isinstance(value, str) and str.__eq__(self.other, value) is True)
+
+    def __ne__(self, value):
+        return not self.__eq__(value)
+
+    __hash__ = str.__hash__
+
+
+def _without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
+    first = body[0] if body else None
+    return body[1:] if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str) else body
+
+
+def _only_self(args: ast.arguments, extra: int = 0) -> list[str] | None:
+    """The parameter names when a function takes exactly self and "extra" more plain parameters."""
+    if args.posonlyargs or args.kwonlyargs or args.vararg or args.kwarg or args.defaults or args.kw_defaults:
+        return None
+    names = [a.arg for a in args.args]
+    return names if len(names) == 1 + extra and names[0] == "self" else None
+
+
+def _plain_getter(func: ast.AST) -> str | None:
+    """The attribute name when func is "@property def name(self): return self.attribute" and nothing else."""
+    if not isinstance(func, ast.FunctionDef) or len(func.decorator_list) != 1 or _only_self(func.args) is None:
+        return None
+    decorator = func.decorator_list[0]
+    if not (isinstance(decorator, ast.Name) and decorator.id == "property"):
+        return None
+    body = _without_docstring(func.body)
+    if len(body) == 1 and isinstance(body[0], ast.Return) and body[0].value is not None:
+        return _self_attr(body[0].value)
+    return None
+
+
+def _assigns_parameter(stmt: ast.stmt, attribute: str, parameter: str) -> bool:
+    """self.attribute = parameter (with or without an annotation)"""
+    if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+        target = stmt.targets[0]
+    elif isinstance(stmt, ast.AnnAssign):
+        target = stmt.target
+    else:
+        return False
+    return _self_attr(target) == attribute and isinstance(stmt.value, ast.Name) and stmt.value.id == parameter
+
+
+def _writes_nothing(stmt: ast.stmt) -> bool:
+    """True for an expression statement, "pass", or an "if" made of them, that by the reading this
+    module gives every method body cannot change a field of self (the "loose" setter rule)."""
+    if isinstance(stmt, ast.If):
+        if not all(_writes_nothing(s) for s in stmt.body + stmt.orelse):
+            return False
+        expressions: list[ast.AST] = [stmt.test]
+    elif isinstance(stmt, ast.Expr):
+        expressions = [stmt.value]
+    else:
+        return isinstance(stmt, ast.Pass)
+    for expression in expressions:
+        read_from_self = set()
+        for sub in ast.walk(expression):
+            if isinstance(sub, (ast.Lambda, ast.NamedExpr, ast.Yield, ast.YieldFrom, ast.Await)):
+                return False
+            if isinstance(sub, (ast.Name, ast.Attribute)) and not isinstance(sub.ctx, ast.Load):
+                return False
+            if isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) and sub.value.id == "self":
+                if sub.attr.startswith("__"):
+                    return False
+                read_from_self.add(id(sub.value))
+            if isinstance(sub, ast.Call) and _self_attr(sub.func):
+                return False
+        if any(isinstance(sub, ast.Name) and sub.id == "self" and id(sub) not in read_from_self for sub in ast.walk(expression)):
+            return False
+    return True
+
+
+def _setter_kind(func: ast.AST, prop: str, attribute: str, loose: bool) -> str | None:
+    """None when func is not "@prop.setter def prop(...)"; else "plain" for a setter that is one
+    assignment "self.attribute = parameter" and nothing else, "quiet" (under "loose" only) for one
+    that also holds statements that write nothing, and "other" for every other setter."""
+    if not isinstance(func, ast.FunctionDef) or len(func.decorator_list) != 1:
+        return None
+    decorator = func.decorator_list[0]
+    if not (isinstance(decorator, ast.Attribute) and decorator.attr == "setter"
+            and isinstance(decorator.value, ast.Name) and decorator.value.id == prop):
+        return None
+    names = _only_self(func.args, 1)
+    if names is None:
+        return "other"
+    body = _without_docstring(func.body)
+    if len(body) == 1 and _assigns_parameter(body[0], attribute, names[1]):
+        return "plain"
+    if loose and names[1] != "self":
+        writes = [s for s in body if _assigns_parameter(s, attribute, names[1])]
+        if len(writes) == 1 and all(s is writes[0] or _writes_nothing(s) for s in body):
+            return "quiet"
+    return "other"
+
+
+def _property_links(node: ast.ClassDef, loose: bool) -> tuple[dict[str, dict], list[tuple[str, list[str], int]]]:
+    """Run 20. The properties of this class body that do nothing but return one attribute of self:
+    property name -> {"attribute", "setter"}. Beside them, for each attribute that two or more such
+    properties return: (attribute, the properties, line of the second), none of which is linked."""
+    counts = _scope_bindings(node.body)
+    defs: dict[str, list[ast.stmt]] = {}
+    for stmt in node.body:
+        if isinstance(stmt, (*_FUNC, ast.ClassDef)):
+            defs.setdefault(stmt.name, []).append(stmt)
+    found: dict[str, dict] = {}
+    for name, group in defs.items():
+        attribute = _plain_getter(group[0])
+        if attribute is None or attribute == name or attribute in defs or len(group) > 2 or counts.get(name) != len(group):
+            continue
+        kind = _setter_kind(group[1], name, attribute, loose) if len(group) == 2 else "none"
+        if kind is not None:
+            found[name] = {"attribute": attribute, "setter": kind, "line": group[0].lineno}
+    clashes = []
+    for attribute in sorted({link["attribute"] for link in found.values()}):
+        props = [name for name, link in found.items() if link["attribute"] == attribute]
+        if len(props) > 1:
+            clashes.append((attribute, props, found[props[1]]["line"]))
+            for name in props:
+                del found[name]
+    return found, clashes
+
+
+def _setattr_on_self(call: ast.AST, field: str, names: frozenset = frozenset()) -> bool:
+    """setattr(self, "field", ...), or setattr(self, <a name that cannot be read>, ...).
+    names: every name of the field, when it has more than one (Run 20)."""
     if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "setattr" and call.args
             and isinstance(call.args[0], ast.Name) and call.args[0].id == "self"):
         return False
     named = call.args[1].value if len(call.args) > 1 and isinstance(call.args[1], ast.Constant) else None
-    return named is None or named == field
+    return named is None or named == field or named in names
 
 
-def _writers(methods: dict[str, ast.FunctionDef], field: str, setattr_too: bool = False) -> set[str]:
+def _writers(methods: dict[str, ast.FunctionDef], field: str, setattr_too: bool = False, names: frozenset | None = None) -> set[str]:
     """setattr_too (Run 18, off under the "enum" switch): a method whose only write is a setattr on
-    self also counts, so that this write is listed under "unknown" and not passed over."""
-    direct = {name for name, func in methods.items() if any(_self_attr(t) == field for t, _, _ in _stores(func))}
+    self also counts, so that this write is listed under "unknown" and not passed over.
+    names: every name of the field, when it has more than one (Run 20)."""
+    names = names or frozenset({field})
+    direct = {name for name, func in methods.items() if any(_self_attr(t) in names for t, _, _ in _stores(func))}
     if setattr_too:
-        direct |= {name for name, func in methods.items() if any(_setattr_on_self(c, field) for c in ast.walk(func))}
+        direct |= {name for name, func in methods.items() if any(_setattr_on_self(c, field, names) for c in ast.walk(func))}
     calls = {name: {c.func.attr for c in ast.walk(func) if isinstance(c, ast.Call) and _self_attr(c.func) in methods}
              for name, func in methods.items()}
     writers = set(direct)
@@ -205,6 +402,13 @@ def _value_mode(values: str | None) -> str:
     chosen = values if values is not None else (os.environ.get("SPECTRACER_STATE_VALUES") or "named")
     if chosen not in _VALUE_MODES:
         raise ValueError(f"state values must be one of {_VALUE_MODES}, not {chosen!r}")
+    return chosen
+
+
+def _property_mode(properties: str | None) -> str:
+    chosen = properties if properties is not None else (os.environ.get("SPECTRACER_STATE_PROPERTIES") or "strict")
+    if chosen not in _PROPERTY_MODES:
+        raise ValueError(f"state properties must be one of {_PROPERTY_MODES}, not {chosen!r}")
     return chosen
 
 
@@ -355,15 +559,21 @@ def _head_name(expr: ast.expr) -> ast.expr:
     return expr
 
 
-def state_machines(root: str | Path, values: str | None = None, enums: str | None = None) -> list[dict]:
+def state_machines(root: str | Path, values: str | None = None, enums: str | None = None,
+                   properties: str | None = None) -> list[dict]:
     """values: "enum" for Enum members only (the behaviour before Run 18), "named" to accept
     constants, string literals and aliases of Enum members as well. None: read
     SPECTRACER_STATE_VALUES, and use "named" when it is not set.
     enums: "plain" to read Enums as in Run 18, "full" to read members bound by one-line unpacking
     and members reached through the object or class (self.Status.X) as well. None: read
-    SPECTRACER_STATE_ENUMS, and use "full" when it is not set. Ignored when values is "enum"."""
+    SPECTRACER_STATE_ENUMS, and use "full" when it is not set. Ignored when values is "enum".
+    properties: "off" to read a property and the attribute it returns as two names, as before
+    Run 20; "strict" to read them as one state field; "loose" to do so and also accept a setter
+    that holds statements that write nothing (see the module notes). None: read
+    SPECTRACER_STATE_PROPERTIES, and use "strict" when it is not set. Ignored when values is "enum"."""
     wide = _value_mode(values) == "named"
     full_enums = _enum_mode(enums) == "full" and wide
+    property_mode = _property_mode(properties) if wide else "off"
     facts, files = _load(root)
     class_ids = {c["id"] for c in facts["classes"]}
     enum_ids = {e["from"] for e in facts["inherits"] if e["to"].split(".")[-1] in _ENUM_BASES}
@@ -607,12 +817,29 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
             return None
 
         methods = _methods(node)
+        # Run 20: properties that only return one attribute. links: property -> {"attribute", "setter"}.
+        links: dict[str, dict] = {}
+        clashes: list[tuple[str, list[str], int]] = []
+        if property_mode != "off" and "property" not in class_bound.get(cid, {}) and "property" not in _scope_bindings(f["tree"].body):
+            links, clashes = _property_links(node, property_mode == "loose")
+        if links:                                # a subclass that binds the property's name again: not linked
+            for _, other_id, other in _classes(files):
+                if descends(other_id, cid):
+                    for prop in [p for p in links if p in class_bound.get(other_id, {})]:
+                        del links[prop]
+        behind = {link["attribute"]: prop for prop, link in links.items()}     # attribute -> its property
+        spelt: dict[str, set[str]] = {}          # linked property -> the names its state values are written under
         by_field: dict[str, set[str]] = {}
         by_value: dict[str, list[tuple]] = {}    # field -> (kind, value, method or None) for each write of a named value that is not an Enum member
         for name, func in methods.items():       # this class's own methods, not those of a class defined inside it
             for target, value, _ in _stores(func):
                 attr = _self_attr(target)
                 hit = named_value(value)
+                written = attr
+                if attr in behind or attr in links:       # both names stand for one field, kept under the property's name
+                    attr = behind.get(attr, attr)
+                    if hit:
+                        spelt.setdefault(attr, set()).add(written)
                 if attr and hit and hit[0] == "enum":
                     by_field.setdefault(attr, set()).add(hit[1])
                 elif attr and hit:
@@ -621,30 +848,48 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                     doubt = find_member(value, f, cid, False, shadowed, cls_ok, doubtful)
                     if doubt:
                         by_field.setdefault(attr, set()).add(doubt[0])
+                        if attr in links:
+                            spelt.setdefault(attr, set()).add(written)
         defaults = {}
         for stmt in node.body:
             target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else getattr(stmt, "target", None) if isinstance(stmt, ast.AnnAssign) else None
             hit = named_value(getattr(stmt, "value", None), True) if isinstance(target, ast.Name) else None
+            key = behind.get(target.id, target.id) if hit else None      # a default of the attribute behind a property
+            if hit and key != target.id:
+                spelt.setdefault(key, set()).add(target.id)
             if hit and hit[0] == "enum":
-                defaults[target.id] = hit[1:]
-                by_field.setdefault(target.id, set()).add(hit[1])
+                defaults[key] = hit[1:]
+                by_field.setdefault(key, set()).add(hit[1])
             elif hit:
-                defaults[target.id] = hit
-                by_value.setdefault(target.id, []).append((*hit[1], None))
+                defaults[key] = hit
+                by_value.setdefault(key, []).append((*hit[1], None))
+
+        def linked(field: str) -> tuple:
+            """For a field behind a property: the name to list it under, its names, the property names
+            a write through which is unknown, and the methods to analyse. Any other field: itself."""
+            link = links.get(field)
+            if not link:
+                return field, None, frozenset(), methods
+            attribute = link["attribute"]
+            shown = _Field(attribute, field) if spelt.get(field) == {attribute} else _Field(field, attribute)
+            direct = link["setter"] in ("plain", "quiet")
+            own = {n: fn for n, fn in methods.items() if n != field} if direct else methods    # such a setter is no entry point
+            return shown, frozenset({field, attribute}), frozenset() if direct else frozenset({field}), own
 
         found: list[tuple[str, dict]] = []
         for field, enums in by_field.items():
             if len(enums) != 1:
                 continue            # mixed enums in one field: not treated as a state field
             enum_id = next(iter(enums))
+            shown, names, guarded, own_methods = linked(field)
 
             def state_of(expr: ast.expr | None, enum_id=enum_id) -> str | None:
                 hit = named_value(expr)
                 return hit[2] if hit and hit[0] == "enum" and hit[1] == enum_id else None
 
             default = defaults.get(field)        # a default that is not a member of this Enum counts as no default
-            found.append((field, _analyse(f, cid, node, methods, field, enum_id, members[enum_id], state_of,
-                                          default[1] if default and default[0] == enum_id else None, wide)))
+            found.append((shown, _analyse(f, cid, node, own_methods, shown, enum_id, members[enum_id], state_of,
+                                          default[1] if default and default[0] == enum_id else None, wide, names, guarded)))
             if enum_id in doubt_at:              # members that could not be read: said, not guessed
                 listed = found[-1][1]["unknown"]
                 listed += [dict(entry) for entry in doubt_at[enum_id]]
@@ -653,16 +898,28 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                     for name, func in methods.items():
                         for target, _, stmt in _stores(func):
                             entry = {"kind": "write", "method": name, "text": ast.unparse(stmt)[:100], "file": f["rel"], "line": stmt.lineno}
-                            if _self_attr(target) == field and entry not in listed:
+                            if _self_attr(target) in (names or {field}) and entry not in listed:
                                 listed.append(entry)
         for field, writes in by_value.items():
             if field in by_field:
                 continue            # an Enum field: any other value written to it is listed there under "unknown"
             if len({w[0] for w in writes}) != 1 or len({w[:2] for w in writes}) < 2 or all(w[2] in (None, "__init__") for w in writes):
                 continue            # strings mixed with integers, a single value, or nothing written after construction
-            found.append((field, _value_machine(f, cid, node, methods, field, writes[0][0], named_value, defaults.get(field))))
+            shown, names, guarded, own_methods = linked(field)
+            found.append((shown, _value_machine(f, cid, node, own_methods, shown, writes[0][0], named_value, defaults.get(field),
+                                                names, guarded)))
 
-        for field, machine in sorted(found, key=lambda pair: pair[0]):
+        for field, machine in found:
+            if isinstance(field, _Field):
+                prop = field.other if field.other in links else str(field)
+                machine["property"] = {"property": prop, "attribute": links[prop]["attribute"], "setter": links[prop]["setter"]}
+            for attribute, props, line in clashes:        # two properties on one attribute: said, not merged
+                if field == attribute or field in props:
+                    machine["unknown"].append({"kind": "property-not-linked", "method": None, "file": f["rel"], "line": line,
+                                               "text": f"properties {', '.join(props)} all return self.{attribute}"})
+
+        for field, machine in sorted(found, key=lambda pair: str(pair[0])):
+            names = {field, field.other} if isinstance(field, _Field) else {field}
             # writes to this field name from outside the class, or from a subclass
             for g, other_id, other in _classes(files):
                 if other_id != cid and not descends(other_id, cid):
@@ -670,11 +927,11 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                 if other_id == cid:
                     continue
                 for target, _, stmt in _stores(other):
-                    if _self_attr(target) == field:
+                    if _self_attr(target) in names:
                         machine["unknown"].append({"kind": "subclass-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno})
             for g in files:
                 for target, _, stmt in _stores(g["tree"]):
-                    if target.attr == field and _self_attr(target) is None:
+                    if target.attr in names and _self_attr(target) is None:
                         machine["unknown"].append({"kind": "outside-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno})
             machine["unknown"].sort(key=lambda u: (u["file"], u["line"], u["kind"]))
             machines.append(machine)
@@ -693,9 +950,11 @@ def _exits(stmts: list[ast.stmt]) -> bool:
     return bool(stmts) and isinstance(stmts[-1], (ast.Raise, ast.Return, ast.Continue, ast.Break))
 
 
-def _value_machine(f, cid, node, methods, field, kind, named_value, default) -> dict:
+def _value_machine(f, cid, node, methods, field, kind, named_value, default, all_names=None, guarded=frozenset()) -> dict:
     """The state machine of a field that holds strings or integer constants, not Enum members.
-    Its states: every such value the class writes to the field or tests it against, in source order."""
+    Its states: every such value the class writes to the field or tests it against, in source order.
+    all_names, guarded: the "names" and "guarded" of _analyse (Run 20)."""
+    every = all_names or frozenset({field})
     seen: dict[tuple, dict] = {}                 # (kind, value) -> how the code spells it
     tested = False
 
@@ -715,14 +974,14 @@ def _value_machine(f, cid, node, methods, field, kind, named_value, default) -> 
     for func in methods.values():
         places = []
         for target, value, stmt in _stores(func):
-            if _self_attr(target) == field and value is not None:
+            if _self_attr(target) in every and value is not None:
                 places.append((stmt.lineno, stmt.col_offset, [value], False))
         for sub in ast.walk(func):
             if isinstance(sub, ast.Compare) and len(sub.ops) == 1:
                 left, op, right = sub.left, sub.ops[0], sub.comparators[0]
-                if _self_attr(right) == field and isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+                if _self_attr(right) in every and isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
                     left, right = right, left
-                if _self_attr(left) == field:
+                if _self_attr(left) in every:
                     if isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
                         places.append((sub.lineno, sub.col_offset, [right], True))
                     elif isinstance(op, (ast.In, ast.NotIn)) and isinstance(right, (ast.Tuple, ast.List, ast.Set)):
@@ -750,19 +1009,23 @@ def _value_machine(f, cid, node, methods, field, kind, named_value, default) -> 
 
     label = "string values" if kind == "str" else "integer constants"
     machine = _analyse(f, cid, node, methods, field, label, list(names.values()), state_of,
-                       names[default[1]] if default else None, True)
+                       names[default[1]] if default else None, True, every if len(every) > 1 else None, guarded)
     machine["values"] = {"kind": kind, "tested_in_class": tested,
                          "names": {names[key]: entry for key, entry in seen.items()},
                          "not_plain_words": [n for n in names.values() if not _PLAIN.match(n)]}
     return machine
 
 
-def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, wide=False) -> dict:
+def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, wide=False, names=None, guarded=frozenset()) -> dict:
+    """names (Run 20): every name of the field, when a property and the attribute behind it are one
+    field; None for a field with one name. guarded: those of the names a write to which is not a
+    plain write (a property with no setter, or with a setter that is more than one assignment)."""
     ALL = frozenset(states)
     rel = f["rel"]
     transitions: dict[tuple[str, str, str], int] = {}
     unknown: list[dict] = []
-    writers = _writers(methods, field, wide)
+    every = names or frozenset({field})
+    writers = _writers(methods, field, wide, names)
 
     def note(kind: str, method: str | None, stmt: ast.AST) -> None:
         entry = {"kind": kind, "method": method, "text": ast.unparse(stmt)[:100], "file": rel, "line": stmt.lineno}
@@ -787,9 +1050,9 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
             return true, false
         if isinstance(test, ast.Compare) and len(test.ops) == 1:
             left, op, right = test.left, test.ops[0], test.comparators[0]
-            if _self_attr(right) == field and isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+            if _self_attr(right) in every and isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
                 left, right = right, left
-            if _self_attr(left) == field:
+            if _self_attr(left) in every:
                 chosen = None
                 if isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)) and state_of(right):
                     chosen = {state_of(right)}
@@ -829,8 +1092,8 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
         found = set()
         for stmt in stmts:
             for target, value, _ in _stores(stmt):
-                if _self_attr(target) == field:
-                    if state_of(value) is None:
+                if _self_attr(target) in every:
+                    if state_of(value) is None or _self_attr(target) in guarded:
                         return ALL
                     found.add(state_of(value))
             for sub in ast.walk(stmt):
@@ -846,14 +1109,17 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
             if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "setattr" and sub.args \
                     and isinstance(sub.args[0], ast.Name) and sub.args[0].id == "self":
                 named = sub.args[1].value if len(sub.args) > 1 and isinstance(sub.args[1], ast.Constant) else None
-                if named is None or named == field:
+                if named is None or named in every:
                     note("setattr", ctx.method, stmt)
                     cur = ALL
         for target, value, _ in _stores(stmt):
-            if _self_attr(target) != field:
+            if _self_attr(target) not in every:
                 continue
             new = state_of(value)
-            if new is None:
+            if _self_attr(target) in guarded:     # through a property whose setter is not one plain assignment, or is missing
+                note("property-write", ctx.method, stmt)
+                cur = ALL
+            elif new is None:
                 note("write", ctx.method, stmt)
                 cur = ALL
             else:
@@ -868,7 +1134,7 @@ def _analyse(f, cid, node, methods, field, enum_id, states, state_of, default, w
             if not cur:
                 return None
             if isinstance(stmt, (*_FUNC, ast.ClassDef)):
-                if any(_self_attr(t) == field for t, _, _ in _stores(stmt)):
+                if any(_self_attr(t) in every for t, _, _ in _stores(stmt)):
                     note("nested-write", ctx.method, stmt)
                     cur = ALL
             elif isinstance(stmt, ast.If):
