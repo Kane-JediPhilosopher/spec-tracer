@@ -28,6 +28,11 @@ What is listed as unknown, each with file and line ("why" says which):
   used before definition a class name read in a function before the function binds the
                          same name: mypy takes it for the class, Python raises an error
   own mypy options       the file has a "# mypy:" comment, which can hide errors
+  local name, not the class / import of another class / name bound more than once /
+  name bound again where the class is defined / name not found by the scope analysis /
+  file not read by the scope analysis
+                         (Run 22) mypy read a name as a class and our own scope analysis does
+                         not agree; the link is not counted. Each reason is explained above the class Opinion
   file / class not analysed by mypy, class in a block mypy skipped
                          a class in a file mypy could not read, a class the syntax tree
                          has and mypy does not, a class written in a skipped block: the
@@ -39,6 +44,11 @@ here, MYPYPATH is ignored, the current directory and installed packages are not 
 Only the standard library's stubs that ship with mypy and the files of the analysed
 package are read. Third-party imports are therefore not followed; they count as outside
 the package, as in the extractor.
+
+Since Run 22 every name from which mypy gives a class link is also put to our own scope analysis
+(the class Opinion below, on symtable). Where the two disagree the link is left out and the name is listed as
+unknown; neither side is chosen. SPECTRACER_SCOPE_CHECK=off (or mypy_facts(..., scope_check="off"))
+restores the facts as they were before Run 22, where only "used before definition" was guarded.
 
 This module uses mypy's internal classes (mypy.build, mypy.nodes, mypy.types,
 mypy.traverser), which mypy does not promise to keep stable, and needs mypy's
@@ -55,7 +65,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from .extract import _class_nodes, _imports, _module_name
+from .extract import _Scopes, _class_nodes, _follow, _imports, _module_name
 
 PINNED = "2.5.0"
 INSTALL = 'uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"'
@@ -86,13 +96,13 @@ class _Mypy:
         if mypy.version.__version__ != PINNED:
             raise MypyUnavailable(f"class links from mypy were asked for, but mypy {mypy.version.__version__} is installed "
                                   f"and Spec Tracer is pinned to mypy {PINNED}. Install it with: {INSTALL}")
-        from mypy import build, errors, modulefinder, nodes, options, traverser, types
+        from mypy import build, errors, modulefinder, nodes, options, traverser, types, typetraverser
         if not str(build.__file__).endswith(".py"):
             raise MypyUnavailable(f"class links from mypy were asked for, but the installed mypy {PINNED} is the compiled "
                                   f"build, whose visitors cannot be extended. Install the pure-Python build with: {INSTALL}")
         self.version = mypy.version.__version__
         self.build, self.errors, self.modulefinder, self.nodes = build, errors, modulefinder, nodes
-        self.options, self.traverser, self.types = options, traverser, types
+        self.options, self.traverser, self.types, self.typetraverser = options, traverser, types, typetraverser
 
 
 def available() -> bool:
@@ -192,6 +202,221 @@ def _class_names(m: _Mypy, typ, outside, found: list[str], bad: list[str], seen:
         bad.append(f"{type(typ).__name__} (a kind of type not handled here)")
 
 
+# ---- Run 22: a second opinion, from our own scope analysis, on the names mypy reads as a class ----
+#
+# mypy binds names. This part asks Python's own scope analysis (symtable, through extract._Scopes)
+# what the same name is bound to at the same place. It never adds a link: it can only say that, by its
+# reading, the name is not, or not surely, the class mypy took it for. The walk then leaves the link
+# out and lists the name as unknown, so that a drawn arrow resting on it cannot be confirmed.
+#
+# What it says (the "why" of the unknown entry), and when:
+#   local name, not the class
+#         the name is a variable of an enclosing function there (assigned, a parameter, a loop,
+#         "with" or "except" name, deleted, a nested def or class) or a comprehension variable
+#   import of another class
+#         the name is bound there by one import, and our own following of that import ends at a
+#         different class of the package
+#   name bound more than once
+#         the name is bound more than once in the scope that owns it (module level, a class body, or
+#         the imports inside one function): which binding holds is decided when the program runs
+#   name bound again where the class is defined
+#         the class's own name is bound more than once in the module or class body that defines it
+#   name not found by the scope analysis
+#         no name is written at the position mypy gave for it
+#   file not read by the scope analysis
+#         symtable could not build the scopes of the file
+# It has no opinion, and mypy's reading stands, where the name is bound exactly once (what an import or
+# an assignment leads to is mypy's part) and where it is not bound by name at all (a star import).
+#
+# Limits:
+#   - The order of statements is not followed. A name bound twice is doubted everywhere in its scope,
+#     also where it is read before the second binding is made.
+#   - An assignment in a function to a name the function declares "global" is not counted as a second
+#     binding of the module's name (since Run 11 such a name is read as the class).
+#   - Only the place of use and the place of definition are looked at, not the modules a re-export
+#     passes through on the way.
+#   - In an annotation a name is matched to a class by its last part, so an alias that is bound twice
+#     and spelt differently from its class is not caught there.
+
+LOCAL = "local name, not the class"
+OTHER = "import of another class"
+TWICE = "name bound more than once"
+REDEFINED = "name bound again where the class is defined"
+NOT_FOUND = "name not found by the scope analysis"
+UNREAD = "file not read by the scope analysis"
+SCOPE_WHYS = (LOCAL, OTHER, TWICE, REDEFINED, NOT_FOUND, UNREAD)
+
+
+def _distinct(found: list[tuple]) -> list[tuple]:
+    """Two imports of the same thing are one binding; every other binding counts for itself."""
+    out: list[tuple] = []
+    for binding in found:
+        if binding not in out:
+            out.append(binding)
+    return out
+
+
+class _FileScopes:
+    """The bindings of one file, by the scope that owns them."""
+
+    def __init__(self, text: str, tree: ast.Module, filename: str, module: str, is_package: bool) -> None:
+        self.module, self.is_package = module, is_package
+        self.scopes = _Scopes(text, tree, filename)
+        self.top = self.scopes._chains[id(tree)][0]
+        self.names = {(n.lineno, n.col_offset): n for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        # scope -> name -> its bindings there: ("class", the scope of the class body), ("import", dotted target),
+        # ("def", id) or ("assign", id). Parameters are not listed here; symtable knows them.
+        self.bound: dict[int, dict[str, list[tuple]]] = {}
+        valueless = {id(n.target) for n in ast.walk(tree) if isinstance(n, ast.AnnAssign) and n.value is None}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                self._bind(node, node.name, ("class", self.scopes._chains[id(node.body[0])][-1].get_id()))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self._bind(node, node.name, ("def", id(node)))
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                for local, target in self._imported(node):
+                    self._bind(node, local, ("import", target))
+            elif isinstance(node, ast.Name):
+                if isinstance(node.ctx, (ast.Store, ast.Del)) and id(node) not in valueless:      # "x: int" alone binds nothing
+                    self._bind(node, node.id, ("assign", id(node)))
+            elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+                if node.name:
+                    self._bind(node, node.name, ("assign", id(node)))
+            elif isinstance(node, ast.MatchMapping):
+                if node.rest:
+                    self._bind(node, node.rest, ("assign", id(node)))
+
+    def _imported(self, node: ast.Import | ast.ImportFrom):
+        """(local name, the dotted name it stands for) for each name an import statement binds; as extract._imports."""
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.asname or alias.name.split(".")[0], alias.name if alias.asname else alias.name.split(".")[0]
+            return
+        base = node.module or ""
+        if node.level:
+            parts = self.module.split(".")
+            keep = len(parts) - node.level + (1 if self.is_package else 0)
+            base = ".".join(parts[:keep] + ([base] if base else []))
+        for alias in node.names:
+            if alias.name != "*":
+                yield alias.asname or alias.name, f"{base}.{alias.name}" if base else alias.name
+
+    def _owner(self, chain: tuple, name: str) -> tuple[str, object]:
+        """The scope a name written at the end of chain belongs to: ("comprehension", None), ("function", table),
+        ("class", table), ("module", table), or ("global", table) for a name the function declares global."""
+        for depth in range(len(chain) - 1, 0, -1):
+            table = chain[depth]
+            if isinstance(table, frozenset):        # a comprehension: the names its "for" clauses bind
+                if name in table:
+                    return "comprehension", None
+                continue
+            try:
+                symbol = table.lookup(name)
+            except KeyError:
+                continue                            # not in the table: look further out
+            if table.get_type() == "class":         # a class body is not visible from the functions inside it
+                if depth == len(chain) - 1 and symbol.is_local():
+                    return "class", table
+                continue
+            if symbol.is_free():
+                continue                            # bound in a function further out
+            if symbol.is_global():
+                return ("global", table) if symbol.is_declared_global() else ("module", chain[0])
+            return "function", table
+        return "module", chain[0]
+
+    def _bind(self, node: ast.AST, name: str, binding: tuple) -> None:
+        kind, table = self._owner(self.scopes._chains.get(id(node), (self.top,)), name)
+        if kind not in ("comprehension", "global"):     # see "Limits" for "global"
+            self.bound.setdefault(table.get_id(), {}).setdefault(name, []).append(binding)
+
+    def says(self, line: int, column: int, name: str, rest: list[str], fullname: str | None, known, imports) -> str | None:
+        """What the scopes say about a name mypy read as the class fullname (None: as an alias). rest: the
+        attributes written after the name. None when there is nothing to say against mypy's reading."""
+        node = self.names.get((line, column))
+        chain = self.scopes._chains.get(id(node), ()) if node is not None and node.id == name else ()
+        if not chain:
+            return NOT_FOUND
+        kind, table = self._owner(chain, name)
+        if kind == "comprehension":
+            return LOCAL
+        if kind == "global":
+            table = self.top
+        found = _distinct(self.bound.get(table.get_id(), {}).get(name, []))
+        if kind == "function" and (not found or any(b[0] != "import" for b in found) or table.lookup(name).is_parameter()):
+            return LOCAL
+        if len(found) > 1:
+            return TWICE
+        if found and found[0][0] == "import" and fullname is not None:
+            full = _follow(".".join([found[0][1]] + rest), known, imports)
+            if full in known and full != fullname:
+                return OTHER
+        return None
+
+    def rebound(self, name: str) -> bool:
+        """True when the name is bound more than once at module level."""
+        return len(_distinct(self.bound.get(self.top.get_id(), {}).get(name, []))) > 1
+
+    def defined(self, names: list[str]) -> str | None:
+        """names: a class's own name, with the classes it is nested in before it."""
+        scope = self.top.get_id()
+        for name in names:
+            found = self.bound.get(scope, {}).get(name, [])
+            classes = [b for b in found if b[0] == "class"]
+            if not classes:
+                return None                 # not defined by a class statement that is seen here: nothing to say
+            if len(found) > 1:
+                return REDEFINED
+            scope = classes[0][1]
+        return None
+
+
+class Opinion:
+    """The scopes of every file of a package. known: the ids of its classes; imports: module -> local name ->
+    dotted name (extract._imports), both used only to follow an import to a class."""
+
+    def __init__(self, imports: dict[str, dict[str, str]]) -> None:
+        self.modules: dict[str, _FileScopes | None] = {}
+        self.known: set[str] = set()
+        self.imports = imports
+        self._defined: dict[str, str | None] = {}
+
+    def read(self, module: str, text: str, tree: ast.Module, filename: str, is_package: bool) -> None:
+        try:
+            self.modules[module] = _FileScopes(text, tree, filename, module, is_package)
+        except (SyntaxError, RuntimeError, ValueError):     # symtable refuses the file, or a scope is not found
+            self.modules[module] = None
+
+    def name(self, module: str, line: int, column: int, name: str, rest: list[str], fullname: str | None) -> str | None:
+        found = self.modules.get(module)
+        return UNREAD if found is None else found.says(line, column, name, rest, fullname, self.known, self.imports)
+
+    def annotation(self, module: str, written: list[str], found: list[str]) -> dict[str, str]:
+        """written: the dotted names of an annotation; found: the classes mypy made of it. Returns the classes
+        whose name, as written, is bound more than once at module level, each with the reason."""
+        scopes = self.modules.get(module)
+        out: dict[str, str] = {}
+        for dotted in written:
+            head, last = dotted.split(".")[0], dotted.split(".")[-1]
+            if scopes is None or scopes.rebound(head):
+                for fullname in found:
+                    if fullname.rpartition(".")[2] == last:
+                        out[fullname] = UNREAD if scopes is None else TWICE
+        return out
+
+    def definition(self, fullname: str) -> str | None:
+        """What the scopes say about the place where the class is defined."""
+        if fullname not in self._defined:
+            parts, said = fullname.split("."), None
+            for cut in range(len(parts) - 1, 0, -1):
+                module = ".".join(parts[:cut])
+                if module in self.modules:
+                    said = UNREAD if self.modules[module] is None else self.modules[module].defined(parts[cut:])
+                    break
+            self._defined[fullname] = said
+        return self._defined[fullname]
+
+
 class _Facts:
     """What the walk collects for the whole package."""
 
@@ -205,6 +430,9 @@ class _Facts:
         self.unknown: dict[tuple, dict] = {}
         self.skipped_blocks: list[str] = []
         self.before_def: dict[tuple[str, int], set[str] | None] = {}      # (file, line) -> names used before definition; None: any
+        self.opinion: Opinion | None = None     # our own scope analysis (Run 22); None: not asked
+        self.vetoes: list[tuple] = []           # links mypy gave and the scope analysis spoke against
+        self.base_vetoes: dict[tuple[str, str], tuple] = {}
 
     def shadowed(self, file: str, line: int, name: str) -> bool:
         names = self.before_def.get((file, line), set())
@@ -238,6 +466,16 @@ class _Facts:
 def _walker(m: _Mypy):
     n, t = m.nodes, m.types
 
+    class Written(m.typetraverser.TypeTraverserVisitor):
+        """The dotted names of an annotation as it is written, before mypy binds them."""
+
+        def __init__(self) -> None:
+            self.found: list[str] = []
+
+        def visit_unbound_type(self, typ) -> None:
+            self.found.append(typ.name)
+            super().visit_unbound_type(typ)
+
     class Walk(m.traverser.TraverserVisitor):
         """One file. stack: the listed classes whose body the walk is in; a link found there counts
         for each of them (code of a nested class also belongs to the classes around it)."""
@@ -248,23 +486,53 @@ def _walker(m: _Mypy):
             self.stack: list[str] = []
             self.depth = 0                      # how many functions the walk is inside
 
-        def link(self, fullname: str, via: str, line: int) -> None:
+        def link(self, fullname: str, via: str, line: int, text: str | None = None) -> None:
+            opinion = self.facts.opinion
+            why = opinion.definition(fullname) if opinion is not None and self.stack else None
+            if why:
+                return self.veto(fullname, via, line, why, text or fullname.rpartition(".")[2])
             for cid in self.stack:
                 self.facts.use(cid, fullname, via, self.rel, line)
+
+        def veto(self, fullname: str, via: str, line: int, why: str, text: str) -> None:
+            """(Run 22) A link mypy gave and the scope analysis spoke against: not counted. It becomes an
+            unknown entry once the classes are known, if it is a link to a class of the package."""
+            for cid in self.stack:
+                self.facts.vetoes.append((cid, fullname, via, why, text, self.rel, line))
+
+        def second(self, o, fullname: str | None) -> str | None:
+            """What the scope analysis says against reading the name a dotted expression starts with as mypy did
+            (as the class fullname; None: as an alias). None: nothing, or not asked."""
+            rest: list[str] = []
+            while isinstance(o, n.MemberExpr):
+                rest.insert(0, o.name)
+                o = o.expr
+            if self.facts.opinion is None or not isinstance(o, n.NameExpr):
+                return None
+            return self.facts.opinion.name(self.module, o.line, o.column, o.name, rest, fullname)
 
         def doubt(self, why: str, text: str, line: int, via: str | None = "reference", hide: dict | None = None) -> None:
             for cid in self.stack:
                 self.facts.doubt(cid, "uses", why, text, self.rel, line, via, hide)
 
-        def named(self, typ, via: str, line: int, text: str) -> None:
+        def named(self, typ, via: str, line: int, text: str, written=None, veto: str | None = None) -> None:
+            """written: the annotation before mypy analysed it; veto: said against the name this type was read from."""
             if typ is None or not self.stack:
                 return
             found: list[str] = []
             bad: list[str] = []
             _class_names(m, typ, self.facts.outside, found, bad, set())
             at = typ.line if getattr(typ, "line", -1) > 0 else line
+            against: dict[str, str] = {}
+            if self.facts.opinion is not None and written is not None and found:
+                names = Written()
+                written.accept(names)
+                against = self.facts.opinion.annotation(self.module, names.found, found)
             for name in found:
-                self.link(name, via, at)
+                if veto or name in against:
+                    self.veto(name, via, at, veto or against[name], text)
+                else:
+                    self.link(name, via, at, text)
             if bad:
                 self.doubt("unresolved annotation" if via == "annotation" else "unresolved name", text, at, via)
 
@@ -330,11 +598,16 @@ def _walker(m: _Mypy):
             for expr in o.base_type_exprs:
                 ref = expr.base if isinstance(expr, n.IndexExpr) else expr      # Parent[str]: the brackets fill in type parameters
                 node = ref.node if isinstance(ref, n.RefExpr) else None
-                if isinstance(node, n.TypeAlias):
+                alias = isinstance(node, n.TypeAlias)
+                if alias:
                     target = t.get_proper_type(node.target)
                     node = target.type if isinstance(target, t.Instance) else None
                 if isinstance(node, n.TypeInfo):
                     lines.setdefault(node.fullname, expr.line)
+                    if self.facts.opinion is not None:      # Run 22: the base's name, put to the scope analysis
+                        why = self.second(ref, None if alias else node.fullname) or self.facts.opinion.definition(node.fullname)
+                        if why:
+                            self.facts.base_vetoes.setdefault((cid, node.fullname), (why, _text(m, expr), expr.line))
                 elif self.outside_name(ref) is not None:      # imported from outside the package: an outside base
                     target = self.outside_name(ref)
                     outside_bases.append(target)
@@ -357,16 +630,16 @@ def _walker(m: _Mypy):
             if isinstance(sig, t.CallableType):
                 for arg, typ in zip(o.arguments, sig.arg_types):
                     if arg.type_annotation is not None:
-                        self.named(typ, "annotation", arg.line if arg.line > 0 else o.line, _type_text(m, arg.type_annotation))
+                        self.named(typ, "annotation", arg.line if arg.line > 0 else o.line, _type_text(m, arg.type_annotation), arg.type_annotation)
                 declared = o.unanalyzed_type.ret_type if isinstance(o.unanalyzed_type, t.CallableType) else None
-                self.named(sig.ret_type, "annotation", o.line, _type_text(m, declared) if declared is not None else "return type")
+                self.named(sig.ret_type, "annotation", o.line, _type_text(m, declared) if declared is not None else "return type", declared)
             self.depth += 1
             super().visit_func(o)
             self.depth -= 1
 
         def visit_assignment_stmt(self, o) -> None:
             if o.unanalyzed_type is not None:   # an explicit annotation
-                self.named(o.type, "annotation", o.line, _type_text(m, o.unanalyzed_type))
+                self.named(o.type, "annotation", o.line, _type_text(m, o.unanalyzed_type), o.unanalyzed_type)
             super().visit_assignment_stmt(o)
 
         def visit_cast_expr(self, o) -> None:
@@ -389,10 +662,14 @@ def _walker(m: _Mypy):
                 if self.depth and isinstance(o, n.NameExpr) and self.facts.shadowed(self.rel, o.line, o.name):
                     self.doubt("used before definition", text, o.line)      # a local name at run time, not the class
                     return False
-                self.link(node.fullname, "reference", o.line)
+                why = self.second(o, node.fullname) if self.stack else None
+                if why:                                     # Run 22: our scope analysis does not read the name as this class
+                    self.veto(node.fullname, "reference", o.line, why, text)
+                    return True
+                self.link(node.fullname, "reference", o.line, text)
                 return True
             if isinstance(node, n.TypeAlias):
-                self.named(node.target, "reference", o.line, text)
+                self.named(node.target, "reference", o.line, text, veto=self.second(o, None) if self.stack else None)
             elif isinstance(node, n.Var) and node.is_suppressed_import:
                 if not self.facts.outside(node.fullname):
                     self.doubt("unresolved import", text, o.line)
@@ -521,21 +798,30 @@ def _build(m: _Mypy, sources: dict[str, Path]):
 _SEEN: dict[tuple, str] = {}                    # facts already read in this process, by the exact content of the files
 
 
-def mypy_facts(root: str | Path) -> dict:
+def mypy_facts(root: str | Path, scope_check: str | None = None) -> dict:
     """The facts for a package. Reading the same files again in one process returns the same facts
-    without running mypy again; any change to any file's content runs it again."""
+    without running mypy again; any change to any file's content runs it again.
+
+    scope_check: "on" (the default since Run 22) puts every name from which mypy gives a class link to our
+    own scope analysis as well (the class Opinion) and lists a disagreement as unknown; "off" leaves the facts as
+    they were before Run 22. The environment variable SPECTRACER_SCOPE_CHECK sets the default."""
+    scope_check = scope_check or os.environ.get("SPECTRACER_SCOPE_CHECK", "on")
+    if scope_check not in ("on", "off"):
+        raise ValueError(f"scope_check must be 'on' or 'off', not {scope_check!r}")
     m = _Mypy()
     root = Path(root).resolve()
-    key = (str(root), m.version) + tuple((str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(root.rglob("*.py")))
+    key = (str(root), m.version, scope_check) + tuple((str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(root.rglob("*.py")))
     if key not in _SEEN:
         while len(_SEEN) >= 8:                  # a few packages are kept, the oldest dropped first
             del _SEEN[next(iter(_SEEN))]
-        _SEEN[key] = json.dumps(_read(m, root))
+        _SEEN[key] = json.dumps(_read(m, root, scope_check == "on"))
     return json.loads(_SEEN[key])
 
 
-def _read(m: _Mypy, root: Path) -> dict:
+def _read(m: _Mypy, root: Path, scope_check: bool = False) -> dict:
     facts = _Facts(root.name)
+    if scope_check:
+        facts.opinion = Opinion(facts.imports)
     sources: dict[str, Path] = {}
     rels: dict[str, str] = {}
     by_syntax: dict[str, dict] = {}             # the classes the extractor's rule lists, read from the syntax tree
@@ -549,8 +835,12 @@ def _read(m: _Mypy, root: Path) -> dict:
         if _INLINE_CONFIG.search(text):
             inline.append(module)
         facts.imports[module] = _imports(tree, module, path.name == "__init__.py")
+        if facts.opinion is not None:
+            facts.opinion.read(module, text, tree, str(path), path.name == "__init__.py")
         for cid, node in _class_nodes(tree, module):
             by_syntax[cid] = {"id": cid, "name": node.name, "file": rels[module], "line": node.lineno, "module": module}
+    if facts.opinion is not None:
+        facts.opinion.known = set(by_syntax)
 
     result, failed, options = _build(m, sources)
 
@@ -592,6 +882,15 @@ def _read(m: _Mypy, root: Path) -> dict:
             facts.classes.setdefault(cid, {k: row[k] for k in ("id", "name", "file", "line")})
             for kind in ("inherits", "uses"):
                 facts.doubt(cid, kind, "file not analysed by mypy" if why else "class not analysed by mypy", why or row["name"], row["file"], row["line"])
+
+    # Run 22: what the scope analysis spoke against, where mypy's link was to a class of the package.
+    for (cid, base), (why, text, line) in facts.base_vetoes.items():
+        if base in facts.classes and (cid, base) in facts.inherits:
+            del facts.inherits[(cid, base)]
+            facts.doubt(cid, "inherits", why, text, facts.classes[cid]["file"], line)
+    for cid, target, via, why, text, file, line in facts.vetoes:
+        if cid != target and target in facts.classes:
+            facts.doubt(cid, "uses", why, text, file, line, via, {"hide": "name"})
 
     # mypy's errors about names and types, on the lines of a class, where the walk listed nothing itself
     already = {(u["from"], u["kind"], u["line"]) for u in facts.unknown.values()}
@@ -642,7 +941,8 @@ def _read(m: _Mypy, root: Path) -> dict:
         "uses": sorted(uses, key=key),
         "unknown": sorted(facts.unknown.values(), key=lambda u: (u["from"], u["text"], u["line"], u["kind"], u["why"])),
         "source": {"tool": "mypy", "version": m.version, "build": "pure-python",
-                   "python_version": ".".join(str(v) for v in options.python_version), "platform": options.platform},
+                   "python_version": ".".join(str(v) for v in options.python_version), "platform": options.platform,
+                   **({"scope_check": "symtable"} if scope_check else {})},
         "notes": {"mypy_errors": len(result.errors), "files_not_analysed": {rels[k]: v for k, v in sorted(failed.items())},
                   "blocks_skipped": sorted(facts.skipped_blocks)},
     }
