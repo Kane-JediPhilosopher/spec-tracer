@@ -47,6 +47,29 @@ None set. Only the user sets targets.
 
 **Model comparison protocol (User, 2026-12-21):** same fixtures, prompts and harness, only the model changes; three runs per model per task; cap of five rounds; record first-draft errors, rounds to pass, share never passing, cost; include one repo no model has seen; run only after the checkers exist.
 
+## Development sets and test sets (User, 2026-12-24)
+
+Accepted by the user on 2026-12-24:
+- Every set of projects the tool is studied on is a development set. An independent test set is created only once we are fairly confident in the tool.
+- The rule for choosing test projects is written down before development continues; the projects themselves are drawn later.
+- The tool is frozen (one recorded commit) before the draw; the bar is written first; one run; nothing is fixed and rerun on the same set.
+- A test set that has been used becomes a development set. Each later test uses a fresh draw.
+- What "fairly confident" means is stated in advance.
+- Judging: seeded changes and diagrams the projects published themselves are the default sources of truth. The user reads a small sample of findings only at a real test.
+
+Concrete defaults, proposed by Claude on 2026-12-24 (provisional until the user accepts them):
+(Accepted by the user on 2026-12-28, as they stand.)
+- Source list: a public, dated list of the most-downloaded Python packages, as it stands on the day of the draw; its first 2,000 entries.
+- Filters, applied by rule and in list order: pure Python; source public under an open licence; 2,000 to 30,000 lines of Python outside tests; at least 20 classes; not mainly generated code; never used as development data. Every rejection is recorded with its reason.
+- Draw: 6 projects; the random seed is taken from the hash of the frozen commit, so it cannot be chosen to suit; latest release on the day, pinned by hash.
+- Freeze: a git tag on a commit where the full suite passes; default settings only, no switches; a crash of the tool counts as a failure. A rerun is allowed only for a machine fault (such as running out of memory), and is noted.
+- When to test: after two development rounds in a row (each with at least 3 projects not seen before) that show no rule breach, no new kind of fault, and checker errors in at most 1 in 10 of the findings read. And in any case no later than the end of Wave 3, so the test cannot be put off indefinitely.
+- Seeded changes: the fixed list from Run 10, applied by script; at least 10 added and 10 removed links per project where the code allows.
+- Diagrams: the project's own published diagram where one exists; otherwise drawn by the LLM and saved before the tool is run.
+- The user's sample: 15 findings drawn at random, shown without the judge's verdict. If the user and the judge agree on fewer than 12 of the 15, the judged numbers are marked unreliable.
+- Numbers reported: false things confirmed; seeded false arrows not found, cannot confirm, confirmed; checker errors among findings read; share of drawn arrows left cannot confirm.
+- Pass marks for the first test, class and module diagrams: 0 false things confirmed; checker errors in at most 1 in 10 findings read; at least 6 in 10 seeded false arrows not found. State diagrams: reported only, no pass mark yet.
+
 ## Open questions
 - Which metrics to adopt, and which is the headline? (User)
 - What test codebases and diagrams to use, and how the "known-correct" diagrams are established? (User)
@@ -65,3 +88,7 @@ None set. Only the user sets targets.
 | 2026-12-22 | Second real repo added (cachetools 5.5.2, MIT, tag commit c403f9f4185e58090b904c1915345b9ba46d5a08; 4 modules, 1,073 lines, 15 classes). First used untuned (Run 5); becomes development data once the faults it showed are fixed | Claude |
 | 2026-12-22 | Handoff practices adopted (all five). Every real repo is marked "development" (the tool may be fixed against it) or "held out" (run once, never tuned on; Claude does not read its code beyond what drawing the diagram needs, and makes no fix before the result is recorded). A final number is claimed only from held-out repos. One change per run from here on; lark and Lean versions pinned. itsdangerous and cachetools are development | User |
 | 2026-12-22 | Third real repo added (tinydb v4.8.2, MIT, commit 10644a0e07ad180c5b756aba272ee6b0dbd12df8; 10 modules, 2,170 lines, 14 classes). Held out for Run 6; development data from Run 7, which fixes faults found on it | Claude |
+| 2026-12-24 | Development sets and test sets: every set studied is development data; test sets are drawn by a rule written in advance, after a freeze, used once, then retired to development; seeded changes and published diagrams are the default judges; the user samples findings only at a real test | User |
+| 2026-12-24 | Concrete defaults for the above proposed (source list, filters, 6 projects, seed from the frozen commit, when to test, pass marks); provisional | Claude |
+| 2026-12-24 | Habit survey: 7 projects added as development data (flask 3.1.0, click 8.1.8, marshmallow 3.26.1, anyio 4.8.0, transitions 0.9.2, jinja2 3.1.6, h11 0.16.0); the 10 earlier survey projects (all but httpcore and apscheduler) are development data too, having now been run through the tool | Claude |
+| 2026-12-28 | Concrete defaults for the independent test accepted as proposed on 2026-12-24 (source list, filters, draw of 6, freeze, when to test, the user's 15-finding sample, pass marks) | User |

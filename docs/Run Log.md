@@ -12,6 +12,271 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-28 — Run 27: the check itself reads or names the code it used to skip (faults 6, 7, 8, 9, 11)
+
+**Change under test:** the finding done by the pre-flight pass (Run 26) is put to use inside the check. Classes inside functions, classes under a module-level `if`/`try` (state side) and the two unusual Enum forms are read; a class kept in an attribute and then called, and a lookup by a computed name, are listed as unknown where they are not already. Each behind a switch, on by default. Asked for by the user on 2026-12-28 ("solved using a grep or find function"). Baseline: the main folder after Runs 24 to 26. Starts only after Runs 25 and 26 are back, because it touches the same files as Run 25.
+
+**Bar (written 2026-12-28, before the work):**
+- Fixtures, one per fault: the class inside a function is in the facts; the state field under `if`/`try` gets its state machine; `A = B = 1` and alias members are recognised; the stored-then-called class and the computed-name lookup each give an unknown entry at the right line.
+- Hard rule: on every fixture and on the seeded changes of Run 10, nothing false is confirmed; a link the tool only suspects (fault 7, fault 9) is never counted as a link.
+- Known real cases: the 8 html5lib classes are in the facts; the anyio classes get their state fields.
+- Switches off: every existing output byte-identical to the baseline.
+- Cost reported per development project: unknown entries added, and confirmed arrows that become "cannot confirm". No pass mark; stated plainly.
+- No test deleted. Full suite passes.
+
+**Route changed before the start (2026-12-28, accepted by the user after Claude's review, PLAN "Review 2026-12-28"):** the faults are not to be fixed one shape at a time. The state side asks mypy what an object, attribute or Enum member is before falling back to matching shapes, and whatever mypy cannot type is listed as unknown. Files are read through one shared, guarded reader. Added to the bar, still before any work:
+- Also covered, with a fixture each: `@x.setter` and `super(Class, self)` no longer listed as unknown (fault 15); an outside write whose receiver mypy types counts only against that class, and an untyped receiver stays as today (fault 16); a file that will not parse is named and skipped by the check itself (fault 12); `getattr(x, "name")` with a constant name read as `x.name`.
+- mypy's readings stay labelled unproved and pass through the existing guards of Runs 11 and 22; with mypy not installed the state side behaves as the baseline.
+- One switch for the route as a whole, on by default; off byte-identical to the baseline.
+
+**Results:** pending (not started; waits for Run 25).
+
+---
+
+## 2026-12-28 — Run 26: pre-flight pass (warnings about code the tool reads badly, before any check)
+
+**Change under test:** a new, separate command that reads a package and lists the places where the tool's answers will be weak or at risk, as `file:line: message` lines. It changes no check result. Baseline: the main folder after Run 23. Accepted by the user on 2026-12-28. Built by a background agent in its own worktree.
+
+**Bar (written 2026-12-28, before the work):**
+- Nothing existing changes: every output of the check and report commands is byte-identical with and without the new module present.
+- Kinds covered, at least: a file that cannot be parsed (named, and the pass carries on); a class defined inside a function; a class kept in an attribute and then called; a class with a state-like field under a module-level `if` or `try`; lookups by name (`getattr`, `setattr`, `globals`, `__dict__`); the three setter shapes from the habit survey (`property(get, set)` whose setter ignores the value, a setter that refuses, a `__setattr__` override); `global` rebinding of a class name. Each warning says what is at risk: an answer that could be wrong, a fact silently missing, or more "cannot confirm".
+- A fixture with one planted case of each kind: every case warned at the right file and line. A clean fixture written for the purpose: no warning.
+- Real code, parsed only, never imported: runs to the end on all 22 survey projects (not httpcore or apscheduler), including mopidy with its newer-syntax file. Counts per kind and per project reported.
+- Known cases found: the 8 classes inside functions from the habit audit (html5lib) and the anyio classes under module-level `if`/`try` are all warned.
+- Precision: for each kind with real hits, up to 10 are read by the agent; at least 9 in 10 must be real, or the kind is marked unreliable.
+- The new module is drawn in `docs/diagrams` so the self-check passes. No test deleted. Full suite passes.
+
+**Results (2026-12-28; built by one background agent in its own worktree; patch `.external/patches/run26.patch`, 13 files, +956 lines; raw outputs in `.external/run26`):**
+- New `src/spectracer/preflight.py` (`python -m spectracer.preflight <package-dir>`), standard library only; `tests/test_preflight.py` (21 tests); two fixture packages. 12 kinds of warning ("lookups by name" is split in four).
+- Nothing existing changes: check and report on 9 diagram and package pairs, with and without the module: 36 output files byte-identical.
+- Planted fixture: 22 expected warnings at the hand-written file and line, all 12 kinds. Clean fixture: none.
+- Real code: runs to the end on all 22 projects; mopidy's newer-syntax file is named and the rest of mopidy is read. 416 warnings:
+
+| Kind | Places | Projects |
+|---|---|---|
+| unreadable-file | 1 | 1 |
+| class-in-function | 53 | 7 |
+| class-in-attribute-called | 94 | 14 |
+| state-field-under-if | 2 | 1 |
+| by-name-getattr | 129 | 19 |
+| by-name-setattr | 56 | 11 |
+| by-name-globals | 16 | 3 |
+| by-name-dict | 52 | 14 |
+| setter-ignores-value | 0 | 0 |
+| setter-refuses | 10 | 5 |
+| setattr-override | 3 | 2 |
+| global-class-rebinding | 0 | 0 |
+
+- Known cases: the 6 classes inside functions in html5lib `treebuilders/etree.py` are all warned, and both anyio classes. Correction to the bar's wording (2026-12-28): the "8" in the bar is the audit's 8 differences, which sit in those classes; there are 6 classes in that file, not 8.
+- Precision, read by the agent that wrote the pass (a limit): every kind with real hits is what its message says (10 of 10, or all hits). As a sign of real harm, three kinds fail 9 in 10 and are marked unreliable: by-name-globals (2 of 10), by-name-dict (6 of 10), by-name-getattr (8 of 10). The 3 `__setattr__` overrides found change no value. Two kinds have no real hit, so their precision is unmeasured on real code.
+- Full suite in the worktree: 673 tests pass (1,033 s). In the main folder (Claude): patch applies cleanly; `test_preflight.py` passes (21 tests); on Spec Tracer's own source the pass gives 4 warnings (2 classes inside a function in `mypy_facts.py`, 2 computed `getattr`).
+
+**Verdict:** bar met, with the precision caveat above: three of the four "lookup by name" kinds warn too readily.
+
+**Notes:** `setter-refuses` fires on any setter that raises or returns early, including ordinary validating setters. "State-like" is partly a guess from the field's name. The `.report.md` files in `docs/diagrams` were not regenerated. The full suite has not been rerun in the main folder with Runs 24 and 26 together.
+
+---
+
+## 2026-12-28 — Run 25: safety net for state changes the tool cannot vouch for (faults 1 and 2)
+
+**Change under test:** where a state change depends on logic the tool does not follow, a drawn transition gets "cannot confirm", not "confirmed". Two cases: fault 1, odd setters (the `property(get, set)` call form, an unlinked property whose setter refuses, a `__setattr__` override that alters the value); fault 2, a change on a path that an argument or default value can switch off (seen on rq `RQScheduler._status`). Behind a switch, on by default; off restores the Run 23 state. Baseline: the main folder after Run 23. First step of the order accepted by the user on 2026-12-28. Built by a background agent in its own worktree.
+
+**Bar (written 2026-12-28, before the work):**
+- Hard rule: new fixtures holding each of the three setter shapes and an argument-switched path; the transition that cannot happen is confirmed in none of them, and each has an unknown entry that names the reason.
+- rq: the 2 transitions of `RQScheduler._status` found impossible in Run 20 are no longer confirmed.
+- Switch off: every existing output byte-identical to the baseline.
+- Cost, measured on the state machines of the development projects and reported per project: confirmed transitions that become "cannot confirm". No pass mark, but if more than half of all confirmed transitions are lost, that is stated as a failure of usefulness.
+- Websockets first draft under defaults: the true omission (CLOSED to CLOSED) is still reported.
+- Lean files unchanged. No test deleted; a test whose expectation changes is pinned to the switch's old value and gets a counterpart under the new default. Full suite passes.
+
+**Results:** pending.
+
+---
+
+## 2026-12-28 — Run 24: links through call results (Run 23) off by default
+
+**Change under test:** the default of `SPECTRACER_CALL_RESULTS` goes from `on` to `off`. Decided by the user on 2026-12-28, on Claude's recommendation (the unknown entries roughly doubled in Run 23). The feature stays, one switch away. Baseline: the main folder after Run 23. Done by Claude in the main folder.
+
+**Bar (written 2026-12-28, before the work):**
+- Under defaults, the facts equal those of `SPECTRACER_CALL_RESULTS=off` before the change.
+- With the switch set to `on`, the Run 23 tests pass unchanged apart from being pinned to `on`.
+- No test deleted. Full suite passes.
+
+**Results (2026-12-28, Claude, main folder):**
+- Default changed in `mypy_facts.py` (one line, plus the two descriptions of the switch).
+- New `tests/test_call_results_default.py` (4 tests): under defaults the facts equal those of `off`; `on` works by argument and by environment variable; by default a link through a helper is "not found".
+- `tests/test_helpers.py` (24 tests) pinned as a module to `on`; one assertion in it, which stated that the default was `on`, now states `off`. Passes.
+- Full suite: 656 tests pass (652 + 4 new), 1,226 s. It took longer than usual because it shared the machine with two background agents.
+
+**Verdict:** bar met.
+
+**Notes:** the first bar item is shown on the helpers fixture by the new tests, and on the real packages by the six older tests that were pinned to `off` in Run 23 and still pass. README does not yet list the switch.
+
+---
+
+## 2026-12-24 — Habit survey: which common coding habits the tool reads, lists as unknown, or gets wrong
+
+**What is measured:** no change to the tool. Three parts over 20 to 30 well-used Python projects: (1) how often each habit on a checklist appears; (2) the tool's own "unknown" entries, tallied by kind; (3) a hand audit of a random sample of classes against what the tool extracted. Approved by the user on 2026-12-24, to run after the mypy job (Runs 22 and 23), alone. Tool version: the main folder as it stands when the survey starts, recorded with the results.
+
+**Bar (written 2026-12-24, before the work):**
+- Projects: the 5 development repos and the 10 survey projects already fetched (not httpcore or apscheduler), plus enough newly fetched ones to reach at least 20; the new ones are named, with versions, before anything is run on them. Third-party code is parsed only, never imported or run. Every project surveyed counts as development data from then on.
+- Part 1: the checklist of habits is fixed in the script before it is run on any project. Minimum list: shapes of property setters; ways of defining Enum members; ways a state-like attribute is written; lookups by name (`getattr`, `setattr`, `globals`, `__dict__`); class decorators; dataclasses and similar; `__getattr__`; metaclasses; multiple inheritance and mix-ins; registries filled at import; imports inside functions or under a type-checking guard; re-exports and star imports. Reported per habit: number of projects and number of places. The counter itself is checked: for three habits, 10 hits each are read by hand; at least 9 in 10 must be real, or the count for that habit is marked unreliable.
+- Part 2: unknown entries per kind and per project, for class links and for state fields. One project at a time; with available memory under 2000 MB the step waits.
+- Part 3: 30 classes drawn at random with a recorded seed from the classes with at least three methods. For each, the inherits and uses links and any state field are written down by hand before the tool's output for that class is looked at. Every difference is classed as: the tool is wrong, the hand list is wrong, or a matter of definition. Reported: silent mistakes by the tool (a wrong or missing fact with no unknown entry to warn of it), each with the habit behind it.
+- No tuning: no source file of the tool changes during the survey.
+- Output: one ranked table (habit, share of projects, how the tool treats it: read, listed as unknown, wrong) in this entry; raw outputs under `.external`.
+- Done when all three parts are reported and the counter check is recorded. The audit is judged by a background agent, not by the user; that limit is stated with the results.
+
+**Results (2026-12-24; run by one background agent, alone, in the main folder; tool version: commit 2d74c5a plus the uncommitted patches run20, run21, loose-default, run22, run23):**
+- Projects: 22. The 5 development repos; 10 from the earlier survey (rq, mopidy, html5lib, pybreaker, minigrid, simpy, pymysql, websockets, httpie, doit); 7 new, named with versions before download: flask 3.1.0, click 8.1.8, marshmallow 3.26.1, anyio 4.8.0, transitions 0.9.2, jinja2 3.1.6, h11 0.16.0. httpcore and apscheduler not touched. No tracked file changed (Claude compared the counts: 14 files, +1051 / −73, as before the survey).
+- Part 1: a checklist of 171 habit shapes in 13 groups, fixed before any count. Found in all 22 projects: raising an exception class (1,701 places), `except` naming a class (1,309), `isinstance` (1,124), `@property` (428). 19 shapes were found nowhere. One file could not be counted (newer syntax than the Python in use).
+- Counter check, with a deviation: two of the three habits named in advance had fewer than 10 hits, so all their hits were read and two more habits were added by a fixed rule. Reliable (at least 9 in 10): dotted-constant state writes (9 of 10) and module-level statements filling a container (10 of 10). Marked unreliable: "setter converts the value" (8 of 10), "setter writes conditionally" (3 of 5 in the strict sense), "module-level dict of classes" (7 of 8). Group C, "state-like attribute", is a name-based guess throughout.
+- Part 2, the tool's own unknowns, 21 projects (1,404 classes, 980 inherits links, 2,620 uses links): 4,618 unknown entries for class links, on 596 classes. By reason: call with untyped result 2,348 (51%, the kind added by Run 23; an approximate estimate says about a third are calls that can only return None); call on unknown type 1,923; mypy error 96; unresolved base 79; unresolved name 64 (54 of them a needless entry made by every `@x.setter`); unresolved import 36; the rest under 20 each. Without the Run 23 kind: 2,270. State side: 14 state machines found in 22 projects, 10 with unknown entries (56 entries: outside write 26, unreadable write 23, initial 4, subclass write 2, recursion 1).
+- **One whole project is unreadable:** mopidy has one file in Python 3.13 syntax; mypy, our extractor and the state reader all stop with a syntax error and give nothing for the project. Claude reproduced it.
+- Part 3, the audit: 30 classes drawn with seed 20261224 from 709; hand lists written and checksummed before the tool ran. 22 classes match exactly. Differences: tool wrong 27 (in 5 classes), hand list wrong 0, matter of definition 4.
+  - **Silent, 8 differences in 2 classes:** a class defined inside a function is not listed at all, with all its links, and nothing in the output says so (html5lib). Claude reproduced it: six such classes in one file, none listed. Across the survey 53 class statements inside functions are missing this way (42 outside test files).
+  - Loud, 19 differences in 3 classes: the mopidy failure above.
+- Silent misses or wrong readings seen outside the audit (by joins or by small probes the agent wrote; probe-only rows are marked in the table file):
+  - a class kept in an attribute declared as None or `type`, then called: no link and no unknown (26 places in 2 projects; the habit itself is in 15 projects);
+  - state fields of classes defined under a module-level `if`, `else` or `try` are missed, though the link side reads those classes (habit in 9 projects; one real Enum state field missed in anyio);
+  - an Enum member kept as a class-level constant, or as a NamedTuple default, gives a state machine that is not one (anyio, silent; httpie, with unknowns);
+  - state kept in transition tables, bound methods, objects or flags gets no machine: h11 and transitions, both state-machine libraries, get none. 40 of 55 state-like attributes get no machine and nothing is said; mostly by the tool's definition of a state field;
+  - **probe only, rare in the survey, but the hard rule is at stake:** a write through `property(get, set)` whose setter ignores the value, a write through a property that is not linked whose setter refuses the value, and a class whose `__setattr__` changes the value, each give a transition to a state that is never reached, with no unknown entry. A diagram drawing that transition would be confirmed. Places in the survey where the shapes occur: `property(...)` calls 15 in 2 projects; `__setattr__` overrides 3 in 2 projects.
+- Noise: every `super(Class, self)` (60 of 76 places) and every `@x.setter` carries a needless unknown; outside writes are matched by attribute name only.
+- Ranked table: 171 rows plus 5 found during the survey; 67 read correctly or no difference seen, 42 listed as unknown at least in part, 31 with a silent miss or wrong reading somewhere, 3 mixed, 28 not examined; 65 rows rest on a probe only. The full table is in `.external/habit_survey/ranked_table.txt` (outside the repository). Its head, habits in 15 or more projects with something other than "read": `super()` (21 projects; read, often with a needless unknown); `getattr` with a computed name (19; unknown when the result is called); closure in a method (17; links read, a state write inside is unknown); boolean flag (17; no machine, by definition); import in try/except ImportError (16; unknown); class kept in an attribute then called (15; partly silent); subscripted base (15; type argument not linked, nothing said).
+- The agent's five to fix first: (1) classes inside functions: list each as unknown; (2) one unreadable file: skip it, name it as unknown, carry on; (3) a class kept in an attribute, table or patched in, then called: emit an unknown; (4) state fields of classes under module-level `if`/`try`; (5) false state machines from constants: require a write in a method.
+- Limits: the audit was judged by the agent, the same kind of model that builds the tool; zero hand-list errors in 30 should be read with that in mind. Two hand lists were written with some prior knowledge of the tool's behaviour (stated by the agent). 65 table rows rest on the agent's own probes, not on surveyed code. Lowest available memory seen by the agent: 6.4 GB; no wait was needed.
+- Bar: met, with the counter-check deviation above and Part 2 covering 21 of 22 projects.
+
+---
+
+## 2026-12-24 — After Runs 20 and 21: `loose` becomes the default setter rule (user's decision)
+
+**Change:** the default of `SPECTRACER_STATE_PROPERTIES` goes from `strict` to `loose`. Nothing else changes; `strict` and `off` stay available. Decided by the user after reading the Run 20 and 21 results. No bar was written: the two settings were already built and measured in Runs 20 and 21.
+
+**Results (2026-12-24, Claude, in the main folder):**
+- One line of code and three notes in `behaviour.py`. `tests/test_properties.py` (written under `strict`) is pinned to `strict` as a whole; one test in `tests/test_state_doubt.py` is pinned and renamed. New `tests/test_property_default.py` (5 tests) asserts the new default: unset means `loose`; `strict` is one switch away; a setter that also records the change is a plain write; setters that are conditional, convert the value or call a method of the object are still refused; the websockets first-draft diagram under the defaults gives 4 arrows confirmed, 3 cannot confirm, labels 6 confirmed and 2 cannot confirm, 1 omission (true), no checker errors.
+- Nine state-related test files pass (172 tests). The full suite has not been run in the main folder yet (it waits for the mypy job to end).
+- Saved as `.external/patches/loose-default.patch`, to be its own commit.
+
+---
+
+## 2026-12-24 — Run 23: links through helper functions (mypy's return types)
+
+**Change under test:** one change, in `mypy_facts.py`, on top of Run 22. When code in class A calls a function or method and mypy's type for the result is, or contains, a class B of the analysed package, "A uses B" is counted. Today such a link is missed with no trace (Run 10: "use through a module-level helper function" was silent under both sources). Baseline: the worktree after Run 22.
+
+**Bar (written 2026-12-24, before the work):**
+- Reversible: a switch restores the Run 22 results exactly (saved outputs byte-identical on the fixtures and the five repos: itsdangerous, cachetools, tinydb, pyparsing, tenacity); existing tests pass untouched.
+- Fixture, expectations written by hand before the tool is run on it, one class per form: helper in the same module returning B; helper in another module; a method of a third class returning B; a result that contains B (`B | None`, `list[B]`); a helper with no annotations. For each: the links found equal the hand list. Where mypy has no type for the result, nothing is counted and the call is listed as unknown, never guessed.
+- Hard rule: a drawn arrow A to B is confirmed through a helper only when mypy's type for that call's result names B. The Run 10 removed-link changes still give 0 false arrows confirmed.
+- Run 10's seeded "use through a module-level helper function" is now reported.
+- Real code, read after the single run, no tuning: links gained on the five repos are counted; up to 20 are read against the code and classed as a real dependency or not. At least 9 in 10 of those read must be real. Every drawn arrow whose outcome changes on the saved diagrams is read.
+- `check.py` and Lean are not edited, unless a switch cannot be read anywhere else; any such edit is reported.
+
+**Settings:** Python 3.12.3, mypy 2.5.0 (pure-Python build), lark 1.3.1, Lean 4.37.1, WSL2; own worktree.
+
+**Results (2026-12-24; same background agent, on top of Run 22; Claude applied the patch to the main folder):**
+- Change: `mypy_facts.py` (+97 / −14), one line in `hiding.py`, two fixture packages, 24 tests, and 6 existing tests pinned. Switch `SPECTRACER_CALL_RESULTS=off` (and an argument); default on. With it off, 89 saved outputs are byte-identical to Run 22.
+- Fixture: 15 tests written before the change passed on the first run.
+- **Hard-rule fault found during the run and fixed before the commit:** the first version let four false arrows from Run 22's own fixture be confirmed again, because mypy's type for a call came from its own (wrong) reading of the name. Run 22's tests caught it. Fix: a call that starts from a refused name gives no link, with its own fixture written before the fix ran. This meant a second run on real code; the first is kept. Remaining hole, stated by the agent: a wrong reading that travels through another class is not followed.
+- **Not met: existing tests pass untouched.** Six tests on real repos hold only with the switch off and were pinned; new outcomes are asserted in new tests.
+- **Not met as written: Run 10's seeded helper change "is now reported".** It went from silent to listed as unknown, not to a reported link: the seeded helper has no annotations, and the bar's own rule says nothing is counted there.
+- Removed links (Run 10): 0 confirmed, but weaker: 6 not found and 8 cannot confirm (before: 10 and 4). Cause: calls declared to return `Any` now count as able to hide any link.
+- Links gained on the five repos: 19 (pyparsing 18, itsdangerous 1). All read by the agent: 11 clearly real; 1 borderline (true by type, cast away at once in the code); 6 true but redundant (the result is the class's own ancestor, from methods that return self); 1 not real. Against the bar of 9 in 10: 18 of 19 on the agent's reading, 11 of 19 on the strictest.
+- Arrows whose outcome changed on the saved diagrams: 3, all pyparsing first draft, cannot confirm to confirmed. Two are true. The third, `pyparsing_test` to `reset_pyparsing_context`, is confirmed on thin evidence: the nested class creates an instance of itself, and the existing nesting rule credits that to the outer class. Claude read the file: the outer class contains the nested one and no method of the outer class refers to it. Not clearly false, but not evidence a reader would accept.
+- More omissions reported: itsdangerous corrected diagram 0 to 1 (it no longer conforms, because of the borderline link); itsdangerous first draft 10 to 11; pyparsing first draft 90 to 99; pyparsing published 124 to 132 (Mermaid) and 111 to 119 (PlantUML).
+- **Main cost: many more unknown entries**, all "call with untyped result": itsdangerous 2 to 10, cachetools 57 to 98, tinydb 20 to 56, pyparsing 149 to 246, tenacity 11 to 23. On the classes concerned (for example 28 of pyparsing's 105) a false arrow now reads cannot confirm where it read not found. A visible weakness left in: calls to an un-annotated `__init__` are listed although they hand back nothing.
+- Agent's choices the bar did not dictate: untyped results are listed only for functions defined in the analysed package (others are counted, not listed); a result that only contains `Any` inside is neither counted nor listed; a result that is the class's own ancestor is marked redundant and not reported as an omission.
+- Still silent: the `getattr` by name case.
+- Claude's own check in the main folder, with Runs 20 to 23 and the new default applied: **652 tests pass (496 s)**.
+- Bar: not met on two items (existing tests untouched; the seeded helper reported as a link). Met on the others, the 9-in-10 item only on the lenient reading. Whether this change should be on by default is open, for the user.
+
+---
+
+## 2026-12-24 — Run 22: second guard against mypy confirming a false arrow
+
+**Change under test:** one change, in `mypy_facts.py`. Today one pattern is guarded (a class name read in a function before the function binds it locally). New: for every name from which mypy gives a class link, our own scope analysis (`symtable`, Run 11) is asked what that name is bound to at that place; where it says the name is not that class there (a local variable, a parameter, a loop or comprehension variable, a rebinding), the link is not counted and the name is listed as unknown. Baseline: commit 2d74c5a.
+
+**Bar (written 2026-12-24, before the work):**
+- Reversible: a switch restores today's results exactly (saved outputs byte-identical on the fixtures and the five repos); existing tests pass untouched.
+- Fixture of at least six shadowing patterns, each written down with its expected result before the tool is run: a local assignment, a parameter, a loop variable, a comprehension variable, an import inside a function under a class's name, a rebinding at module level after the class. For each: no link is counted from the shadowed name, and a diagram drawing that false arrow gives not found or cannot confirm, never confirmed. Reported for each: what mypy alone (guard off) gives, so we learn how many the guard actually caught.
+- Hard rule: Run 10's removed-link changes still give 0 false arrows confirmed.
+- Cost, on the five repos with their saved diagrams, one run, no tuning: every drawn arrow whose outcome changes is read against the code. A confirmed arrow that becomes cannot confirm although mypy was right counts as a cost. Not met if such costs exceed 5% of the arrows confirmed before, or if any new false "not found" appears.
+- New unknown entries per repo are counted; up to 10 are read and classed as a real disagreement or our scope analysis being wrong.
+- `check.py` and Lean are not edited, unless a switch cannot be read anywhere else; any such edit is reported.
+
+**Settings:** as Run 23.
+
+**Results (2026-12-24; built by a background agent in its own worktree, cut off once by a machine restart and resumed; Claude applied the patch to the main folder):**
+- Change: `mypy_facts.py` (+318 / −18), a fixture package (7 files), 24 tests. Switch `SPECTRACER_SCOPE_CHECK=off` (and an argument); default on. With it off, 84 saved outputs (mypy facts for 12 fixture packages and the five repos, checks of the 7 saved class diagrams under three settings, 28 seeded copies of itsdangerous) are byte-identical to before. No existing test edited.
+- Fixture, expectations committed before the check existed; all held on the first run. Of the six patterns the bar names, mypy alone is already right on five (local assignment, parameter, loop variable, comprehension variable, import inside a function). The sixth, a rebinding at module level, mypy alone confirms (7 false arrows across its variants); with the check: cannot confirm. Two patterns added by the agent (`del` of the name later in a function; a read in a nested function bound later in the enclosing one) are also confirmed by mypy alone and caught by the check.
+- Hard rule: Run 10's removed links unchanged: 10 not found, 4 cannot confirm, 0 confirmed.
+- **Cost on real code (one run, no tuning): the check fired 4 times on the five repos, all in pyparsing, and all 4 were our scope analysis being wrong.** 3 of 407 confirmed arrows (0.7%) became cannot confirm although mypy was right; no new not found. Two causes: a module-level `del` of an imported name is counted as a rebinding (it can only remove the name, never make it another class); and for `self.Name(...)` the check judged the name `self`, a parameter, when the class is reached through the type of `self`. Both left in, as the bar forbids tuning; both look like small fixes.
+- So on real code the guard caught nothing real in this sample; its value so far is on the fixture patterns.
+- Agent's choices the bar did not dictate: an assignment to a name declared `global` inside a function is not counted as a rebinding (a known hole, kept because Run 11's tests read it that way); statement order is not followed, so a name bound twice is doubted everywhere; a result made with the check on says so under `facts_source`. The scope code was first put in a new module, which failed the self-check that every module is drawn in `docs/diagrams`; it was moved into `mypy_facts.py`.
+- Bar: met on every item (cost 0.7% against a limit of 5%).
+
+---
+
+## 2026-12-24 — Run 21: the state check says "cannot confirm" where the tool knows it did not read everything
+
+**Change under test:** one change, in `check.py` (Lean only if the verdict cannot otherwise be given by Lean), on top of Run 20. Two cases found in Run 19 stop being reported as errors: (a) a drawn state that names an Enum member the tool listed as unread; (b) a method label on a drawn transition, with no fact behind it, when an unknown entry of that state machine could be that method making that transition (for example a write made in a subclass or from outside the class). A label or state with no such doubt is still an error. Baseline: the worktree after Run 20.
+
+**Bar (written 2026-12-24, before the work):**
+- Reversible: a switch restores the Run 20 results exactly (saved outputs byte-identical on every fixture and on the websockets first-draft diagram); existing tests pass untouched, or, where a test holds only under the old rule, it is pinned to the old rule and the new outcome is asserted in a new test (as in Run 17).
+- The exact rule for which unknown entries can make a label uncertain is written into the module's notes before the tool is run on websockets.
+- Fixtures, expectations by hand first: a drawn unread member gives cannot confirm; a drawn state that is no member at all is still an error; a label for a subclass-made transition gives cannot confirm; a wrong label in a class with no unknown entries is still an error; a wrong label where the only unknown entry cannot be that method is still an error.
+- Hard rule: no false state, transition or label is reported as confirmed. Every existing false-diagram test still fails its diagram.
+- The verdict still comes from Lean. If Lean files change: all theorems still proved, the axiom listing unchanged (at most propext, Classical.choice, Quot.sound), and the build is done only in the job's own worktree.
+- Real code, one run: the saved websockets `Protocol.state` first-draft diagram, unchanged. Expected before running: the 2 label errors become cannot confirm; with Run 20 the checker errors go from 5 to 0; the 4 true findings stay (3 cannot confirm, 1 omission). Any other change is read and classed.
+- Cost: on the existing fixtures with false labels or states, how many stay errors and how many become cannot confirm.
+
+**Settings:** as Run 23, without mypy.
+
+**Results (2026-12-24; same background agent, on top of Run 20; Claude applied the patch to the main folder):**
+- Change: `check.py` (+130 / −10), 2 existing tests pinned, a fixture package, 6 diagrams, 24 tests. Lean not changed and not rebuilt. Switch `SPECTRACER_STATE_CANNOT_CONFIRM` (and an argument): `arrows` (as before) or `all` (default). With `arrows`, 37 saved check results are byte-identical to Run 20.
+- Rule, written into the module notes before the websockets run: a label with no fact is cannot confirm when an unknown entry could be that method: an unreadable write, `setattr`, nested write, recursion or property write counts only when it is in the method named; a write from a subclass or from outside the class, or an unlinked property, counts for any label; `initial` and `enum-member` entries never count. A drawn state that is an unread Enum member is cannot confirm; any other missing state is an error.
+- Fixtures: all five bar cases behave as required; expectations matched on the first run.
+- Two existing tests hold only under the old rule and were pinned to it, with the new outcome asserted in new tests. One of them is a diagram that used to fail and now conforms: a label for a method that assigns a value the tool cannot read is now cannot confirm, not an error. So "every existing false-diagram test still fails" is not met for that one case; the agent's reading is that the label there is possibly true, not false.
+- How Lean still decides: labels and "this state exists" are sent on Lean's existing `inherits` channel; unread members are added to the code's list of states sent to Lean, which for state diagrams now means "exists or may exist". Which entries are uncertain is computed in Python, unproved, as in `hiding.py`.
+- **Real code: as for Run 20, met only with properties set to `loose`.** With `loose`: 4 arrows confirmed, 3 cannot confirm; labels 6 confirmed, 2 cannot confirm, 0 errors; 1 omission (true). Checker errors on this diagram: 5 after Run 19, now 0; the 4 true findings stay. The two labels were read against the code by the agent and are true (the transitions are made in the client and server subclasses). Under the defaults (`strict`): 0 arrows confirmed, 7 cannot confirm, 8 labels cannot confirm, and the diagram **conforms with nothing confirmed**.
+- Cost, false things planted on 57 fixture state machines: of 463 false labels, 397 stay errors and 66 become cannot confirm; of 68 false states, 57 stay errors and 11 become cannot confirm; 0 confirmed.
+- Known coarseness: a write from a subclass or from outside makes every label of that field uncertain, wrong ones too. On rq's `RQScheduler` the 10 name-matched outside writes would do that.
+- Not done (outside the run's files): `report.py` does not list a cannot-confirm state under its own heading, and its count covers arrows only.
+- Tests: full suite in the agent's worktree, once, at the end: 599 pass (422 s), 2 subtests skipped there for a missing link to tenacity, then run and passed separately. Claude's own checks in the main folder: both patches apply cleanly; the new and touched test files pass (108 tests in 4 files); the websockets table reproduced under all six combinations of the two switches. The full suite has not yet been run in the main folder; it waits until the mypy job ends (one heavy process at a time).
+- Bar: met, with two exceptions: the real-code expectation holds only with `loose`, and one existing false-diagram test now conforms. A diagram can now "conform" with nothing confirmed; the report should say so plainly (not yet built).
+
+---
+
+## 2026-12-24 — Run 20: state fields behind a property
+
+**Change under test:** one change, in `behaviour.py` only. When a class has a property whose getter does nothing but return one attribute of the object (`return self._state`), the property and that attribute are read as one state field: guards and writes on either name count for it. Run 19: 3 of the 5 checker errors on websockets came from guards on `self._state` behind the `state` property. Baseline: commit 2d74c5a.
+
+**Bar (written 2026-12-24, before the work):**
+- Reversible: a switch restores today's results exactly (saved outputs byte-identical on every fixture and on the eight packages of Run 19); existing tests pass untouched.
+- Fixture, expectations by hand first, one class per form: getter only, with writes to the attribute; getter and plain setter, with writes through the property; guards on one name and writes on the other, both ways. For each: states, initial state and transitions equal the hand list; a matching diagram conforms and one with a false transition fails. A diagram may name the field by the property or by the attribute.
+- No over-reach, each tested: a getter that computes its value is not linked; a setter that does anything besides one plain assignment makes writes through the property unknown, not plain writes; two properties returning the same attribute are not merged silently.
+- Unknown writes are never dropped.
+- Real code, one run: the saved websockets `Protocol.state` first-draft diagram, unchanged. Expected before running: the 3 false omissions from `_state` disappear; the 4 confirmed transitions and the other findings are unchanged. Fields found before and after on the same eight packages (not httpcore or apscheduler); any new field is read and classed as real state or not.
+- Also reported, no code change: whether the 22 transitions the tool gives for rq's `RQScheduler._status` are right, from reading that class.
+- `check.py` and Lean are not edited.
+
+**Settings:** as Run 23, without mypy.
+
+**Results (2026-12-24; built by a background agent in its own worktree, cut off once by a machine restart and resumed; Claude applied the patch to the main folder):**
+- Change: `behaviour.py` only (+303 / −37), a fixture package (two modules), 6 diagrams, 25 tests. Switch `SPECTRACER_STATE_PROPERTIES` (and an argument): `off`, `strict` (default), `loose`. With `off`, 21 saved outputs (13 fixture packages, 8 real packages) and the websockets check are byte-identical to before.
+- Fixture: six classes, one per form; all matched the hand lists on the first run; matching diagrams conform and false ones fail, under either name. Over-reach tests pass (computing getter not linked; setter that does more gives unknown writes; two properties on one attribute not merged, and listed).
+- Unknown writes: one kind of entry is no longer listed, by design: a plain setter's own line `self._x = value`. Uses of the setter are read where they are written.
+- **Real code: the expectation is not met under the default, and is met under `loose`.** The websockets setter is not one plain assignment (it logs first), so under `strict` every write through the property becomes unknown: 0 arrows confirmed, 7 cannot confirm, 0 omissions, 8 label errors (before: 4 confirmed, 3 cannot confirm, 4 omissions of which 3 false, 2 label errors). Under `loose`, which also accepts a setter whose other statements are plain expressions or `if`s of them that write nothing to the object: 4 confirmed, 3 cannot confirm, 1 omission (the true one), 2 label errors; the 3 false omissions are gone and nothing else changed, as expected.
+- `loose` was added by the agent, not asked for in the bar. The agent states that both settings, their tests and its predictions were written before either was run on real code.
+- Fields found on the eight packages: unchanged under every setting (rq 4, websockets 4, others 0).
+- rq `RQScheduler._status`, read by the agent: the class never tests the field, so every write is possible from every state and all 9 state pairs appear; 20 of the 22 transitions are what the code allows method by method; 2 cannot happen (`work` never reaches `start`, because of an argument value the tool does not follow). The 10 unknown entries are writes to `_status` on other objects in other files, matched by attribute name only.
+- Agent's choices the bar did not dictate: a linked field is listed once, and its name is a text value that also compares equal to the other name but hashes as the first only (a workaround because `check.py` could not be edited; a lookup in `check.py` would be cleaner); only the class defining the property is linked; `slice_field` and `effects` still read one name. Two small edits were made to `behaviour.py` after the first real-code run; the agent re-dumped all 63 outputs and reports them unchanged.
+- Claude's own checks in the main folder: the patch equals the agent's commit; the 25 new tests pass; the websockets numbers above reproduced under `off`, `strict` and `loose`.
+- Bar: met on every item except the real-code expectation, which holds only under the non-default setting. Which setting should be the default is open, for the user.
+
+---
+
 ## 2026-12-23 — Run 19: Enums as real code writes them (one-line member definitions; reached through the object)
 
 **Change under test:** one change, in `behaviour.py` only, on top of Run 18. The Enum reader also understands members defined by unpacking on one line (`A, B, C = range(3)`, `A, B = 1, 2`), and state writes and guards that reach the Enum through the object or class (`self.Status.X`, `cls.Status.X`, `Owner.Status.X`, where `Status` is an Enum nested in or bound on the class or an ancestor). Baseline: main folder after Run 18.
