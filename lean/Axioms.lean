@@ -26,3 +26,7 @@ open SpecTracer
 #print axioms code_runs_are_diagram_runs
 #print axioms same_runs
 #print axioms same_runs_of_nothing_uncertain
+#print axioms mem_notDrawn
+#print axioms cleanComplete_iff
+#print axioms cleanComplete_nil
+#print axioms clean_of_cleanComplete

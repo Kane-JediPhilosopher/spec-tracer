@@ -1,4 +1,5 @@
 import SpecTracer.Structure
+import SpecTracer.Complete
 import Lean.Data.Json
 
 open Lean SpecTracer
@@ -17,11 +18,24 @@ instance : FromJson Uncertain where
     pure { inherits, uses, usesPairs }
 deriving instance ToJson for Findings
 
+/-- "required" may be left out, and then the rule is the one of `Structure.lean` and the
+output is what it always was. When it is given (Run 34), the stricter rule of
+`Complete.lean` decides: the output gains "notDrawn", and "conforms" also needs it empty. -/
 structure Input where
   diagram : Facts
   code : Facts
   uncertain : Uncertain
-  deriving FromJson
+  required : Option (List String) := none
+
+instance : FromJson Input where
+  fromJson? j := do
+    let diagram ← j.getObjValAs? Facts "diagram"
+    let code ← j.getObjValAs? Facts "code"
+    let uncertain ← j.getObjValAs? Uncertain "uncertain"
+    let required ← match j.getObjVal? "required" with
+      | .ok r => (fromJson? (α := List String) r).map some
+      | .error _ => pure none
+    pure { diagram, code, uncertain, required }
 
 partial def readAll (h : IO.FS.Stream) (acc : String := "") : IO String := do
   let line ← h.getLine
@@ -39,6 +53,14 @@ def main : IO UInt32 := do
     return 2
   | .ok input =>
     let findings := check input.diagram input.code input.uncertain
-    let out := (toJson findings).setObjVal! "conforms" (toJson findings.clean)
-    IO.println out.compress
-    return (if findings.clean then 0 else 1)
+    match input.required with
+    | none =>
+      let out := (toJson findings).setObjVal! "conforms" (toJson findings.clean)
+      IO.println out.compress
+      return (if findings.clean then 0 else 1)
+    | some required =>
+      let ok := cleanComplete input.diagram input.code input.uncertain required
+      let out := ((toJson findings).setObjVal! "notDrawn"
+        (toJson (notDrawn required input.diagram))).setObjVal! "conforms" (toJson ok)
+      IO.println out.compress
+      return (if ok then 0 else 1)

@@ -119,7 +119,15 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
 
     cov = result["coverage"]
     lines += ["## Coverage", "", f"{cov['drawn']} of {cov['total']} {things} drawn."]
-    if cov["not_drawn"]:
+    if result.get("complete"):         # Run 34: the stricter rule was asked for; absent, the report is what it always was
+        left_out = result["not_drawn"]
+        lines += ["", "Rule: everything the tool read in the code must be drawn (asked for with SPECTRACER_COMPLETE=on; "
+                  "decided by the Lean checker)."]
+        if left_out:
+            lines += ["", f"Not drawn, and under this rule each is an error ({len(left_out)}):"] + [f"- {name}" for name in left_out]
+        else:
+            lines += ["", "Nothing is left out."]
+    elif cov["not_drawn"]:
         lines += ["", "Not drawn, so not checked:"] + [f"- {name}" for name in cov["not_drawn"]]
     lines.append("")
 

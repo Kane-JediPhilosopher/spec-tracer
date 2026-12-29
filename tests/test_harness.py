@@ -91,12 +91,40 @@ class Loop(unittest.TestCase):
         cut_only = run(SHOP, "modules", Script(WRONG, cut))
         self.assertEqual((cut_only["conforms"], cut_only["stopped"]), (False, "cap"))
 
-    def test_a_first_draft_may_leave_things_out(self):
-        """The core's rule (closed inside, open outside) is unchanged: only dropping what was drawn is refused."""
+    def test_no_pass_by_deletion_under_the_core_s_own_rule(self):
+        """With complete="off" the core would pass the cut diagram; the loop's own rule still refuses it (Run 33)."""
+        cut = "\n".join(line for line in GOOD.splitlines() if "tricky" not in line) + "\n"
+        out = run(SHOP, "modules", Script(WRONG, cut, cut, GOOD), complete="off")
+        second = out["history"][1]
+        self.assertEqual((second["outcome"], second["dropped"], second["not_drawn"]), ("does not conform", ["shop.tricky"], []))
+        self.assertEqual((out["conforms"], out["rounds"]), (True, 4))
+
+    def test_a_first_draft_may_leave_things_out_when_that_is_allowed(self):
+        """Pinned to complete="off" (the loop's default until Run 34): the core's rule (closed inside, open outside),
+        under which only dropping what was drawn is refused."""
         part = "flowchart LR\n    service\n    audit\n    service --> audit\n"
-        out = run(SHOP, "modules", Script(part))
-        self.assertEqual((out["conforms"], out["rounds"]), (True, 1))
+        out = run(SHOP, "modules", Script(part), complete="off")
+        self.assertEqual((out["conforms"], out["rounds"], out["complete"]), (True, 1, "off"))
         self.assertIn("2 of 6 drawn", out["diagram"])
+
+    def test_by_default_everything_must_be_drawn(self):
+        """Run 34: the counterpart. The same first draft does not conform, and the findings name what is left out."""
+        part = "flowchart LR\n    service\n    audit\n    service --> audit\n"
+        drawer = Script(part, GOOD)
+        out = run(SHOP, "modules", drawer)
+        first = out["history"][0]
+        self.assertEqual((first["outcome"], first["counts"]["not_found"], first["missing"]), ("does not conform", 0, 0))
+        self.assertEqual(first["not_drawn"], ["shop", "shop.gateway", "shop.models", "shop.tricky"])
+        self.assertIn("In the code but not in your diagram at all", drawer.prompts[1])
+        for name in first["not_drawn"]:
+            self.assertIn("  - " + name + "\n", drawer.prompts[1] + "\n")
+        self.assertEqual((out["conforms"], out["rounds"], out["complete"]), (True, 2, "on"))
+        self.assertIn("6 of 6 drawn", out["diagram"])
+        stuck = run(SHOP, "modules", Script(part))
+        self.assertEqual((stuck["conforms"], stuck["stopped"]), (False, "cap"))
+        self.assertIn("NOT conforming", stuck["diagram"])
+        with self.assertRaises(ValueError):
+            run(SHOP, "modules", Script(GOOD), complete="mostly")
 
     def test_a_state_diagram(self):
         good = generate.state_diagram(SHOP, "Order.status")
@@ -226,6 +254,11 @@ class Commands(unittest.TestCase):
             self.assertIn("NOT conforming", out_file.read_text(encoding="utf-8"))
             self.assertEqual(main([str(SHOP), "modules", "--drawer", "no-such-command-spectracer"]), 2)
             self.assertEqual(main([str(SHOP), "sequence", "--drawer", good]), 2)
+            part = Path(folder) / "part.py"
+            part.write_text("print('flowchart LR\\n    service\\n    audit\\n    service --> audit')\n", encoding="utf-8")
+            partial = f'"{sys.executable}" "{part}"'
+            self.assertEqual(main([str(SHOP), "modules", "--drawer", partial, "--rounds", "1"]), 1)
+            self.assertEqual(main([str(SHOP), "modules", "--drawer", partial, "--rounds", "1", "--allow-partial"]), 0)
 
 
 class Separate(unittest.TestCase):

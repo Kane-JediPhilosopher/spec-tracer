@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=600, help="seconds allowed for one reply")
     parser.add_argument("--out", help="write the last diagram here")
     parser.add_argument("--json", help="write the whole record of the rounds here")
+    parser.add_argument("--allow-partial", action="store_true",
+                        help="let a diagram leave things out (the core's default rule); without it everything must be drawn")
     parser.add_argument("--print-prompt", action="store_true", help="print the first prompt and stop")
     args = parser.parse_args(argv)
     try:
@@ -32,14 +34,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not args.drawer:
             parser.error("--drawer is needed (or --print-prompt)")
-        out = run(args.package_dir, args.kind, command_drawer(args.drawer, args.timeout), args.rounds, args.context)
+        out = run(args.package_dir, args.kind, command_drawer(args.drawer, args.timeout), args.rounds, args.context,
+                  complete="off" if args.allow_partial else "on")
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     for entry in out["history"]:
         counts = entry.get("counts")
         detail = (f"{counts['confirmed']} confirmed, {counts['not_found']} not found, {counts['cannot_confirm']} cannot confirm, "
-                  f"{entry['missing']} missing" + (f", {len(entry['dropped'])} dropped" if entry["dropped"] else "")) if counts else entry["told"]
+                  f"{entry['missing']} missing" + (f", {len(entry['not_drawn'])} not drawn" if entry["not_drawn"] else "")
+                  + (f", {len(entry['dropped'])} dropped" if entry["dropped"] else "")) if counts else entry["told"]
         print(f"round {entry['round']}: {entry['outcome']} ({detail})")
     if out["stopped"] == "drawer failed":
         print(f"stopped: {out['reason']}")

@@ -16,6 +16,10 @@ Rules of the loop:
 - No pass by deletion: a class, module or state that exists in the code and was drawn in an earlier round
   must stay drawn. A round that conforms without it is not accepted.
 - The written diagram is labelled "conforms" only if the core's check of that exact labelled text conforms.
+- Everything must be drawn (Run 34; the user's choice of 2026-12-29): the loop asks the core for its stricter rule,
+  complete="on", so a diagram that leaves out a class, module or state the tool read in the code does not conform,
+  and the findings name what is left out. run(..., complete="off") and --allow-partial give the core's own default,
+  under which a first draft may leave things out.
 """
 from __future__ import annotations
 
@@ -164,6 +168,7 @@ def _lines(value, prefix: str = "") -> list[str]:
 def findings(result: dict, dropped: list[str]) -> str:
     """The result of one check as plain text for the drawer."""
     said = []
+    left_out = [name for name in result.get("not_drawn") or [] if name not in dropped]
     wrong = _lines(result.get("hallucinations"))
     missing = _lines(result.get("omissions"))
     doubt = _lines(result.get("cannot_confirm"))
@@ -172,6 +177,9 @@ def findings(result: dict, dropped: list[str]) -> str:
     if missing:
         said.append("In the code, between things you drew, but missing from your diagram (add each; the place in "
                     "the code is in brackets):\n" + "\n".join("  - " + m for m in missing))
+    if left_out:
+        said.append("In the code but not in your diagram at all (draw each, with its links to the rest):\n"
+                    + "\n".join("  - " + name for name in left_out))
     if dropped:
         said.append("You drew these before and they exist in the code, so they must stay in the diagram (put them "
                     "back, with their links):\n" + "\n".join("  - " + d for d in dropped))
@@ -196,16 +204,21 @@ def labelled(diagram: str, note: str) -> str:
     return diagram.rstrip("\n") + f"\n%% {note}\n"
 
 
-def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS, context: str = "inline") -> dict:
-    """The loop. Returns: conforms, stopped ("conforms", "cap" or "drawer failed"), rounds, cap, kind,
+def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS, context: str = "inline",
+        complete: str = "on") -> dict:
+    """The loop. Returns: conforms, stopped ("conforms", "cap" or "drawer failed"), rounds, cap, kind, complete,
     diagram (the last text, labelled), result (the core's last check, or None), history (one entry per round),
-    and reason when the drawer failed."""
+    and reason when the drawer failed.
+    complete: "on" (the default here): everything the tool read in the code must be drawn; "off": the core's own
+    default, where what a diagram leaves out is only counted."""
     if rounds < 1:
         raise ValueError("rounds must be at least 1")
+    if complete not in ("on", "off"):
+        raise ValueError(f"complete must be 'on' or 'off', not {complete!r}")
     what = _kind(kind)
     first = draft_prompt(package_dir, kind, context)
     prompt, history, never_drawn, last, text = first, [], None, None, None
-    out = {"conforms": False, "stopped": "cap", "rounds": 0, "cap": rounds, "kind": kind, "diagram": None,
+    out = {"conforms": False, "stopped": "cap", "rounds": 0, "cap": rounds, "kind": kind, "complete": complete, "diagram": None,
            "result": None, "history": history}
     for round_no in range(1, rounds + 1):
         try:
@@ -218,7 +231,7 @@ def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS
         entry = {"round": round_no, "diagram": text}
         history.append(entry)
         try:
-            result = check(text, package_dir)
+            result = check(text, package_dir, complete=complete)
             if result["kind"] != what:
                 raise ValueError(f"This is a {result['kind']} diagram; a {what} diagram was asked for.")
             subject = result.get("subject")
@@ -234,12 +247,13 @@ def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS
             never_drawn = not_drawn if never_drawn is None else never_drawn & not_drawn
             entry.update(outcome="conforms" if result["conforms"] and not dropped else "does not conform",
                          counts=dict(result["outcomes"]), missing=len(_lines(result.get("omissions"))), dropped=dropped,
+                         not_drawn=list(result.get("not_drawn") or []),
                          drawn=result["coverage"]["drawn"], total=result["coverage"]["total"])
             if entry["outcome"] == "conforms":
                 note = (f"Drawn by an LLM; checked by Spec Tracer: conforms to the code as it was at the check, after {round_no} "
                         f"round{'s' if round_no > 1 else ''}. {result['coverage']['drawn']} of {result['coverage']['total']} drawn.")
                 final = labelled(text, note)
-                again = check(final, package_dir)       # the label is only true of the text it sits in
+                again = check(final, package_dir, complete=complete)       # the label is only true of the text it sits in
                 if again["conforms"] and again["outcomes"] == result["outcomes"]:
                     out.update(conforms=True, stopped="conforms", diagram=final, result=again)
                     return out
