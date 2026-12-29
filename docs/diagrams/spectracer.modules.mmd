@@ -33,3 +33,14 @@ flowchart LR
     mypy_facts --> reader
     summary --> reader
     check --> reader
+    generate --> behaviour
+    generate --> extract
+    generate --> modules
+    generate --> mypy_facts
+    factgraph["spectracer.graph"]
+    factgraph --> extract
+    factgraph --> modules
+    factgraph --> behaviour
+    factgraph --> hiding
+    factgraph --> mypy_facts
+    factgraph --> reader

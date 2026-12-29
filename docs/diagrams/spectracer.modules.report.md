@@ -2,7 +2,7 @@
 
 **Verdict:** the diagram **conforms** to the code (decided by the Lean checker). 0 drawn arrows could not be confirmed.
 
-**Drawn arrows:** 23 confirmed, 0 not found, 0 could not be confirmed (unverified).
+**Drawn arrows:** 41 confirmed, 0 not found, 0 could not be confirmed (unverified).
 
 **Label: statically checked.** Each drawn element was compared with facts read from the code by a deterministic extractor. Nothing here is proved about how the code runs. Arrow labels are not checked.
 
@@ -36,11 +36,30 @@ flowchart LR
     report --> metrics
     report --> summary
     report --> behaviour
+    extract --> reader
+    behaviour --> reader
+    behaviour --> mypy_facts
+    modules --> reader
+    hiding --> reader
+    mypy_facts --> reader
+    summary --> reader
+    check --> reader
+    generate --> behaviour
+    generate --> extract
+    generate --> modules
+    generate --> mypy_facts
+    factgraph["spectracer.graph"]
+    factgraph --> extract
+    factgraph --> modules
+    factgraph --> behaviour
+    factgraph --> hiding
+    factgraph --> mypy_facts
+    factgraph --> reader
 ~~~
 
 ## Coverage
 
-14 of 14 modules drawn.
+17 of 17 modules drawn.
 
 ## In the diagram, not in the code
 
@@ -70,33 +89,36 @@ None.
 
 ## How much of this package is checkable
 
-- 14 modules, 6320 lines, 19 classes, 188 functions
-- 10 of 19 classes have at least one link to another class in the package
-- 84% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
-- 35% of call sites could be resolved to a target (1162 could not)
-- 0 names in annotations or base classes could not be resolved
+- 17 modules, 8245 lines, 27 classes, 290 functions
+- 17 of 27 classes have at least one link to another class in the package
+- 85% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
+- 37% of call sites could be resolved to a target (1572 could not)
+- 2 names in annotations or base classes could not be resolved
 - 0 state fields found
 
 ## Coupling
 
 Values only; no thresholds are applied.
 
-- Propagation cost: 0.214
+- Propagation cost: 0.232
 - Dependency cycles: none
 
 | Module | In | Out | Instability |
 |---|---|---|---|
 | spectracer | 0 | 0 | n/a |
-| spectracer.behaviour | 3 | 1 | 0.25 |
-| spectracer.check | 1 | 7 | 0.875 |
-| spectracer.extract | 7 | 0 | 0.0 |
-| spectracer.hiding | 1 | 1 | 0.5 |
+| spectracer.behaviour | 5 | 3 | 0.375 |
+| spectracer.check | 1 | 8 | 0.889 |
+| spectracer.extract | 9 | 1 | 0.1 |
+| spectracer.generate | 0 | 4 | 1.0 |
+| spectracer.graph | 0 | 6 | 1.0 |
+| spectracer.hiding | 2 | 2 | 0.5 |
 | spectracer.mermaid | 4 | 0 | 0.0 |
 | spectracer.metrics | 1 | 2 | 0.667 |
-| spectracer.modules | 3 | 1 | 0.25 |
-| spectracer.mypy_facts | 1 | 1 | 0.5 |
+| spectracer.modules | 5 | 2 | 0.286 |
+| spectracer.mypy_facts | 4 | 2 | 0.333 |
 | spectracer.plantuml | 1 | 1 | 0.5 |
 | spectracer.preflight | 0 | 0 | n/a |
+| spectracer.reader | 8 | 0 | 0.0 |
 | spectracer.recorder | 0 | 1 | 1.0 |
 | spectracer.report | 0 | 5 | 1.0 |
-| spectracer.summary | 1 | 3 | 0.75 |
+| spectracer.summary | 1 | 4 | 0.8 |
