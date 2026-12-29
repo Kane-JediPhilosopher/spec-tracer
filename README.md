@@ -14,7 +14,7 @@ Status: early. See `docs/PLAN.md` for the design and `docs/Run Log.md` for what 
 
 A text with a line that starts with `@startuml` is read as PlantUML (since Run 16); anything else is read as Mermaid, exactly as before. A PlantUML diagram gets the result of its Mermaid equivalent, plus the notation and a count, by kind, of what was read but carries no checked claim (notes, colours, members and so on); the report shows both, and line numbers are lines of the PlantUML text. What the PlantUML subset accepts and refuses is described at the top of `src/spectracer/plantuml.py`. `SPECTRACER_NOTATIONS=mermaid` (or `check(..., notations="mermaid")`) goes back to Mermaid only.
 
-Rule for all three: everything drawn must exist in the code; between drawn elements, every link in the code must be drawn; what the diagram leaves out is ignored but counted in a coverage figure.
+Rule for all three: everything drawn must exist in the code; between drawn elements, every link in the code must be drawn; what the diagram leaves out is ignored but counted in a coverage figure. With `SPECTRACER_COMPLETE=on` (the default inside the harness) what the diagram leaves out is an error instead.
 
 ## Running it
 
@@ -23,7 +23,8 @@ Rule for all three: everything drawn must exist in the code; between drawn eleme
     (cd lean && lake build)                      # needs Lean 4 (elan); version pinned in lean/lean-toolchain
     python3 scripts/fetch_external.py            # optional: third-party packages for the real-repo tests
     PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd or diagram.puml> <package-dir> -o report.md
-    PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
+    PYTHONPATH=src .venv/bin/python -m unittest discover -s tests          # every test, one after another (about 23 minutes)
+    .venv/bin/python scripts/partest.py                                    # the same tests, test files side by side (about 6 minutes)
 
 Spec Tracer's own diagrams, checked by itself, are in `docs/diagrams/`.
 
@@ -63,6 +64,40 @@ Everything else is "not found". The Lean checker still decides each arrow, but f
     SPECTRACER_CANNOT_CONFIRM=coarse ...        # in Python: check(..., cannot_confirm="coarse")
 
 Inheritance arrows, module diagrams and state diagrams use the old rule as before.
+
+### Other switches
+
+Every change of behaviour since the first version sits behind a switch, with the old behaviour kept and tested. Each is an environment variable and an argument of the function named; the module's own notes give the exact rule.
+
+| Switch | Default | Other value | What it does | Described in |
+|---|---|---|---|---|
+| `SPECTRACER_USES` | `all` | `annotations` | a class uses another when it names it in an annotation or anywhere in its body; `annotations` counts annotations only | `check.py` |
+| `SPECTRACER_SCOPE_CHECK` | `on` | `off` | each name mypy resolves to a class is also put to our own scope analysis; where the two disagree the link is left out and listed as unknown | `mypy_facts.py` |
+| `SPECTRACER_CALL_RESULTS` | `off` | `on` | `on` also counts "A uses B" where a call in A returns a B (it roughly doubled the unknown entries, so it is off) | `mypy_facts.py` |
+| `SPECTRACER_STATE_VALUES` | `named` | `enum` | a state can be an Enum member, a named constant or a string; `enum` accepts Enum members only | `behaviour.py` |
+| `SPECTRACER_STATE_ENUMS` | `full` | `plain` | reads Enum members bound by unpacking and Enums reached through the object or the class | `behaviour.py` |
+| `SPECTRACER_STATE_PROPERTIES` | `loose` | `strict`, `off` | a property that only returns one attribute is the same state field as that attribute | `behaviour.py` |
+| `SPECTRACER_STATE_CANNOT_CONFIRM` | `all` | `arrows` | drawn states and method labels can be "cannot confirm", not only arrows | `check.py` |
+| `SPECTRACER_STATE_SAFETY_NET` | `on` | `off` | a state change the tool cannot vouch for is never "confirmed" | `check.py`, `behaviour.py` |
+| `SPECTRACER_STATE_TYPES` | `on` | `off` | one guarded file reader for every module; code that used to be skipped is read or named | `reader.py` |
+| `SPECTRACER_STATE_LABEL_DOUBT` | `narrow` | `any` | a write to a state field from outside its class makes uncertain only the method labels it could be behind | `check.py` |
+| `SPECTRACER_SCOPE_FIXES`, `SPECTRACER_SUPER_CALLS`, `SPECTRACER_REPORT_WORDING` | `on` | `off` | small fixes of Run 30: fewer false alarms from the scope analysis; `super()` calls resolved; plainer report wording | `mypy_facts.py`, `modules.py`, `report.py` |
+| `SPECTRACER_COMPLETE` | `off` | `on` | `on`: every class, module or state the tool read in the code must be drawn, or the diagram does not conform (decided by the Lean checker). The harness turns it on; `--allow-partial` turns it off there | `check.py`, `lean/SpecTracer/Complete.lean` |
+
+## Other commands
+
+    PYTHONPATH=src .venv/bin/python -m spectracer.preflight <package-dir>
+    PYTHONPATH=src .venv/bin/python -m spectracer.generate <package-dir> [classes|modules|states|Class.field]
+    PYTHONPATH=src .venv/bin/python -m spectracer_harness <package-dir> <classes|modules|Class.field> --drawer "<command>"
+    PYTHONPATH=src .venv/bin/python demo/app.py          # then open http://localhost:8765
+
+- **Pre-flight** lists, before any check, the places in a package where the answers will be weak (a class defined inside a function, attributes set by name, and so on). It changes no result.
+- **Generate** writes a class, module or state diagram straight from the facts the tool reads, with no LLM. Such a diagram agrees with the check by construction, so it shows what the tool sees in the code, not that the tool is right.
+- **The harness** (`src/spectracer_harness`, a separate package the core never imports) runs the loop the project is built around: an LLM draws a diagram, the core checks it, the findings go back, at most five times. The drawer is any command that reads a prompt on standard input and prints its reply, so no provider is built in. With the default `--context inline` the prompt holds the package's source, which therefore goes wherever that command sends it; `--print-prompt` shows the prompt and calls nothing. A diagram cannot pass by deleting what it got wrong: something that exists in the code and was drawn in an earlier round must stay drawn. The written diagram says in its first comment whether it conformed.
+- **The demo page** shows generating, checking and what is handed to the Lean checker. It listens on this machine only. Its drawing library is fetched to `.external/demo`, not kept in the repository; without it the page still works and shows the diagram as text.
+- **The run-time recorder** (`spectracer.recorder`, used from Python) lists the changes of one state field seen while your own code ran. It says "seen in a run" or "not seen" and nothing more; none of it goes to the check.
+
+Not checked yet: sequence, activity, component, communication and use-case diagrams.
 
 ## Related work
 

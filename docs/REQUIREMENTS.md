@@ -13,6 +13,7 @@ Status: **confirmed** = stated by the user as a requirement. **provisional** = a
 | R-S5 | LLM-drawn diagrams are verified through deterministic code (a text notation such as PlantUML or Mermaid) and Lean | confirmed (stated as the user's hope) | User, 2026-12-21 | Not yet defined |
 | R-S6 | It works with Python codebases | confirmed | User, 2026-12-21 | Not yet defined |
 | R-S7 | Behaviour is the main interest; structure is the low-hanging fruit | provisional (user leaning) | User, 2026-12-21 | n/a |
+| R-S9 | Diagrams drawn by developers are also checked against their codebase, so that the two stay in step (an extension of the original aim, which was inconsistencies between LLM-drawn diagrams and code) | provisional (the user: "this could be extended") | User, 2026-12-29 | Not yet defined |
 | R-S8 | The approach must stay feasible for large enterprise codebases | provisional (inferred by Claude from the user's remarks on the Rust idea and on run cost) | Claude, 2026-12-21 | Not yet defined |
 
 ## Verification approach

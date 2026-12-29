@@ -12,6 +12,205 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-29 — Test runner: the test files side by side (asked for by the user)
+
+**Change under test:** `scripts/partest.py`. It runs each test file in its own process, several at a time, and starts a new one only while enough memory is available. No test is changed; the serial command still works. Baseline: the serial suite, 924 tests in 1,358 s in one process, which grew to about 3.3 GB and took about 2 minutes more to exit, with about 700 MB of swap in use.
+
+**First measurement (2026-12-29, before any bar; an exploratory trial with the first version of the script, kept in `.external/`):** 6 at a time, floor 2,500 MB: 37 files, 924 tests, all pass, wall 342 s, sum of file times 1,624 s, lowest memory available 3,650 MB, largest single process 949 MB. Longest files: `test_plantuml_check.py` 199 s, `test_graph_real.py` 181 s, `test_graph.py` 159 s, `test_plantuml.py` 115 s. An earlier trial with 4 at a time was cut off before its report and gives no number.
+
+**Bar (written 2026-12-29, before the runs below):**
+- The runner in the repo, unsplit: the same 924 tests, every file passes, memory available never below the floor.
+- `--split` (files that took over 90 s run one test class per process): the same 924 tests, all pass. It becomes the default way only if its wall time is below the unsplit 342 s; otherwise it stays an option.
+- No test edited or deleted for this.
+
+**Results:** pending.
+
+**Results, part 1 (2026-12-29 17:54; `--split`, 6 at a time):** 67 processes, 924 tests, all pass. Wall 404 s (unsplit: 342 s); sum of process times 1,991 s (unsplit: 1,624 s); lowest memory available 1,404 MB, below the 2,500 MB floor. Cause: the five classes of `test_graph.py` each repeat the file's shared set-up (124 to 150 s and about 950 MB each), and the floor only holds back new starts, not the growth of processes already running. Against the bar: the tests and outcomes are the same, but it is slower and it went under the floor, so `--split` does not become the default. It stays in the script as an option, off.
+
+**Results, part 2 (2026-12-29 18:00; the runner in the repo, unsplit, 6 at a time):** 37 processes, 924 tests, all pass. Wall 350 s; sum of process times 1,890 s; lowest memory available 2,843 MB (floor 2,500 MB); largest process 949 MB. Longest file: `test_plantuml_check.py`, 215 s, which sets the floor for the wall time.
+
+**Verdict:** bar met for the unsplit runner: about 3.9 times faster than the serial run (350 s against 1,358 s), same tests, memory above the floor. `--split` fails its bar and stays off. No test was edited or deleted.
+
+**Notes:** the memory floor only holds back new starts. The serial command is kept and is the reference where test independence across files is in question (each file still runs in a fresh process here, so files cannot affect each other; within a file nothing changed). Not done: sharing one read of a package between the tests of a file; discussed with the user on 2026-12-29, Claude's view is to leave it (provisional, no decision).
+
+---
+
+## 2026-12-29 — Run 34: a stricter setting, "everything must be drawn" (option 2 of the missing-arrows review)
+
+**Change under test:** a switch, `SPECTRACER_COMPLETE` (and `check(..., complete=...)`). `off`: the rule of 2026-12-21 as it is ("closed inside, open outside"; what the diagram leaves out is only counted). `on`: a class, module or state that the tool read in the code and the diagram does not draw is a finding, "not drawn", and the diagram does not conform. Chosen by the user on 2026-12-29 ("we'll go with option 2 for now"). Which value is the default is not yet stated by the user; built with `off` as the default until it is. To be built after Runs 30 and 31 are applied, since Run 30 edits the same files. Added 2026-12-29, later, still before the work: the user accepted the default, `off` in the core and `on` in the harness.
+
+**Bar (written 2026-12-29, before the work):**
+- `off`: every existing check and report output byte-identical.
+- `on`: the verdict is still Lean's. The elements read in the code go to the Lean checker, which returns the list of those not drawn; a theorem states that with the setting on the result is clean exactly when the diagram conforms as before and nothing is left out. No `sorry`, standard axioms only.
+- `on`, fixtures: a complete diagram conforms; the same diagram with one class, one module or one state taken out does not, and the finding names it; for class, module and state diagrams, in Mermaid and in PlantUML where that kind is read.
+- Only what the tool read is asked for: a state it could not read (an unread Enum member) or a file it could not read is listed as before and is not demanded.
+- Every diagram written by the generator (Run 32) conforms with the setting on.
+- The nine saved first drafts with the setting on: reported; expected from the coverage figures of today, only pyparsing changes (1 class of 106 not drawn).
+- The result records which rule was used, and the report says it in words.
+- The harness can pass the setting on.
+- Not in this run: one package drawn across several diagrams (the accepted default of about 15 to 20 elements per diagram); with the setting on, each diagram is asked to hold everything.
+- No test deleted; full suite passes.
+
+**Results:** pending.
+
+**Results (2026-12-29; built and measured by Claude in the main folder):**
+- Lean: one new file, `lean/SpecTracer/Complete.lean` (`notDrawn`, `cleanComplete`, `ConformsComplete`; theorems `mem_notDrawn`, `notDrawn_eq_nil_iff`, `cleanComplete_iff`, `cleanComplete_nil`, `clean_of_cleanComplete`). No `sorry`; standard axioms only. `Structure.lean` is unchanged. `Main.lean` reads an optional `"required"` list; when it is absent the output is what it was (same bytes on the three payloads tried against the old binary).
+- Core: `check(..., complete=...)` and `SPECTRACER_COMPLETE`, `off` by default. Required = every class of the class facts, every module, the states of the state machine (not the start marker, not Enum members the tool could not read). Result gains `not_drawn` and `complete` only when on. The report names the rule and lists what is left out.
+- Harness: `run(..., complete="on")` by default; `--allow-partial` gives the core's default. The findings handed to the drawer name what is left out. One existing harness test pinned to `complete="off"`, with a counterpart for the new default.
+- Off: 204 saved outputs (102 checks, each as JSON and as a report; 51 diagram files with each of the two fact sources) byte-identical before and after.
+- On: of the 102 checks, 90 conformed before and 76 conform now. The 14 that changed all went from conforming to not, each with something not drawn (7 fixture diagrams, both sources); none went the other way.
+- The saved first drafts (10 files): no verdict changes. 6 conform under both rules; 4 fail under both. The pyparsing class draft has 1 class not drawn, on top of the missing links it already failed for. The published pyparsing diagram: 36 classes not drawn; it failed before as well.
+- Tests: `tests/test_complete.py` (18 tests: off adds no key and sends the old payload; a class, module and state left out, in Mermaid, and class and state in PlantUML; generator diagrams of five fixture packages conform with it on; the Lean answer; the report), `tests/test_harness.py` 25. Full suite: 924 pass (1,358 s).
+- Not done: a module diagram in PlantUML was not tested with the setting on. One package drawn across several diagrams is not handled, as the bar said.
+
+**Correction (2026-12-29):** Claude told the user earlier today that this rule "would change 1 of 9 draft results". Measured: it changes the verdict of none of the 10 saved first drafts; the one draft that leaves a class out already failed for missing links.
+
+**Verdict:** not yet stated. The bar is to be read against these results item by item.
+
+**Added 2026-12-29, 17:46 (Claude):** this results block was first written below the separator line of the entry and was moved up into the entry within the hour; no wording or number changed. Correction to "Not done" above: PlantUML texts are read as class or state diagrams only (`plantuml.py`), so there is no module diagram in PlantUML to test; that bar item asks for nothing more. Still owed before a verdict: the generator's diagrams of the five development projects with the setting on (only the fixture packages are tested so far), and a file the tool could not read.
+
+**Added 2026-12-29, 17:54 (Claude):** the generator's class and module diagrams of the five development projects (itsdangerous, cachetools, tinydb, pyparsing, tenacity), checked with the setting on: 10 of 10 conform, nothing not drawn, no "not found", no "cannot confirm" (pyparsing classes: 106 of 106 drawn, 277 arrows confirmed). The generator lists no state field in these five, so state diagrams are covered on the fixture packages only.
+
+**Added 2026-12-29, 18:00 (Claude):** a file the tool cannot read. Probe: a copy of the shop fixture with one more file that has a syntax error, the generator's module diagram and class diagram (both fact sources) checked with the setting on. All three conform, nothing is listed as not drawn, and the file is listed under `skipped_files` as before; it is not demanded. A probe in `.external/run34/unreadable.py`, not a test in the suite.
+
+**Verdict (2026-12-29, Claude):** bar met. Item by item: off, byte-identical (204 outputs); on, the verdict is the Lean checker's, with `cleanComplete_iff` proved, no `sorry`, standard axioms; a class, a module and a state taken out each fail and are named, in Mermaid, and class and state in PlantUML (the kinds read there); an unread Enum member and an unreadable file are not demanded; the generator's diagrams conform (five fixture packages, and classes and modules of the five development projects); the saved first drafts are reported; the result records the rule and the report says it; the harness passes it on by default; no test deleted (one harness test pinned to the old value, with a counterpart); full suite 924 pass. Shortfalls: generated state diagrams are checked on fixtures only; the unreadable-file case is a probe, not a suite test; the bar said nine first drafts, the folder holds ten.
+
+---
+
+## 2026-12-29 — Run 33: the harness, first version (an LLM draws, the tool checks, the findings go back)
+
+**Change under test:** a separate package, `src/spectracer_harness`, as accepted on 2026-12-21 (Q11: deterministic core, separate model-agnostic harness, cap of five rounds). It asks a "drawer" for a diagram of a package, checks the reply with the core, sends the findings back, and repeats until the diagram conforms or the cap is reached. The drawer is any command that reads a prompt on standard input and writes its reply on standard output. Started by Claude on the user's words "work on all open tasks" (Claude's reading; see CONTEXT). Baseline: commit d48d244 plus the uncommitted Run 32. Built by Claude in the main folder; new files only.
+
+**Bar (written 2026-12-29, before the work):**
+- Separate: nothing under `src/spectracer` imports the harness or is edited; every existing output is unchanged.
+- Model-agnostic: the package names no provider, makes no network call of its own, and uses the standard library plus the core.
+- The first prompt holds the task, the notation rules and the source (or only the folder and file list), and none of the facts the tool read.
+- Each prompt is complete in itself (task, previous diagram, findings), so a drawer with no memory works.
+- With scripted stand-in drawers on fixtures (no LLM in the tests): a correct first draft stops after round 1; a wrong draft followed by a corrected one stops at round 2, and the findings sent after round 1 name each "not found" arrow and each missing link with its file and line; a drawer that never corrects stops at the cap (5 by default) and both the result and the written file say it does not conform; a reply that is not a diagram is sent back with the parser's message and counts as a round; a reply of the wrong kind of diagram is refused; a command that fails, prints nothing or runs out of time stops the loop and the reason is given.
+- No pass by deletion: a round that conforms only after dropping a class, module or state that exists in the code and was drawn before is not accepted, and the findings name what was dropped.
+- Hard rule: the written diagram is labelled "conforms" only if the core's check of that exact labelled text conforms. The verdict is always the core's.
+- Class, module and state diagrams each run on at least one fixture.
+- Not in this run: a trial with a real LLM (waits for the user's word on which one and on cost), LLM drafts of unchecked diagram types, the Claude Code skill.
+- No test deleted. Full suite passes.
+
+**Results (2026-12-29, Claude, main folder):**
+- New package `src/spectracer_harness` (`loop.py`, `__main__.py`; about 290 lines) and `tests/test_harness.py` (23 tests, pass). Command: `python -m spectracer_harness <package-dir> <classes|modules|Class.field> --drawer "<command>"`, with `--rounds`, `--context inline|path`, `--out`, `--json`, `--print-prompt`.
+- Separate: no file under `src/spectracer` edited; a test reads every core file for the harness's name. The harness takes one name from the core, `check`.
+- Model-agnostic: imports are the standard library and `spectracer.check` only (tested); the drawer is a function or a command run without a shell.
+- First prompt: holds every source file of the fixture and none of the fact lines (tested); above 200,000 characters of source it is refused with the way out (`--context path`).
+- Scripted drawers on the shop fixture: correct first draft, 1 round; wrong then corrected, 2 rounds, and the second prompt names the made-up link and the missing link with file and line; never corrects, stops at 5 and the text says "NOT conforming"; a reply that is not a diagram and a reply of another kind are refused and count as a round; a command that fails, prints nothing or is too slow stops the loop with the reason and writes no diagram.
+- No pass by deletion: a second-round diagram that conforms after dropping one module is not accepted in that round or the next (it names `shop.tricky`), and passes only when the module is back. A first draft that leaves things out still passes, as the core's rule allows, and its label says "2 of 6 drawn".
+- Label: written only after the labelled text is checked again with the same result.
+- Class (with mypy), module and state diagrams each run.
+- Full suite: 821 tests pass (798 + 23), 867 s.
+
+**Verdict:** bar met.
+
+**Notes:** no LLM has been through the loop yet; every reply in the tests is scripted. The loop sends findings as plain text and trusts the drawer to act on them. The "no pass by deletion" rule is Claude's design choice, made because the core alone lets a diagram pass by removing whatever it got wrong; it is not option 2 (a first draft may still leave things out). Not built: the Claude Code skill, LLM drafts of unchecked diagram types, a prompt for PlantUML.
+
+**For the user's choice between options 2 and 3 on missing arrows (data only, 2026-12-29):** the nine saved first drafts, checked today. Classes or states drawn: all of them in eight drafts, 105 of 106 in pyparsing. So option 2 (everything must be drawn) would change one result out of nine. "Not found": 0 in all nine. So under option 3 (missing links become warnings) all nine would pass, including the four that fail today for missing links (itsdangerous 10, tenacity 39, pyparsing 90, websockets 1).
+
+---
+
+## 2026-12-29 — Run 32: diagrams generated from the facts (for the demo asked for by the user)
+
+**Change under test:** a new module that writes a Mermaid diagram straight from the facts the tool already reads: a class diagram (classes, inheritance, "uses"), a module diagram (modules, imports) and a state diagram for one state field. No LLM is involved. It changes no check result. Asked for by the user on 2026-12-29 for a demo the same day. Baseline: commit d48d244. Built by Claude in the main folder. A small demo page (`demo/`, outside the package) is built alongside; it is a demo aid and has no bar.
+
+**Bar (written 2026-12-29, before the work):**
+- For every fixture package and for the development repos that are fetched: the generated class diagram and module diagram are accepted by the parser and checked by the tool as conforming, with every drawn arrow confirmed, no omission and every class or module drawn.
+- For every state machine the tool finds in the fixtures: the generated state diagram conforms, with no arrow "not found" and no omission. A machine that cannot be written in the accepted notation is skipped and named, not written wrongly.
+- Two runs on the same package give the same text.
+- Honest labelling: the generated text carries a comment saying it was generated from the facts and is as right or wrong as they are; nothing calls it proved.
+- Nothing existing changes: no existing source module is edited. The new module is drawn in `docs/diagrams`. No test deleted. Full suite passes.
+
+**Results (2026-12-29, Claude, main folder):**
+- New `src/spectracer/generate.py` (class, module and state diagrams; `python -m spectracer.generate <package-dir> [classes|modules|states|Class.field]`) and `tests/test_generate.py` (9 tests, pass).
+- Fixtures shop, flows, enums, values, props: every generated class and module diagram conforms, all arrows confirmed, no omission, everything drawn. 56 state diagrams written, all conform with nothing "not found" and no omission; 1 skipped and named (values `Task.state`, whose states are "to do" and "in-progress").
+- Real packages: itsdangerous class diagram 30 arrows confirmed, module diagram 21; tinydb and cachetools pass the same test.
+- Same text twice: yes. The generated text carries the comment "Generated by Spec Tracer from the facts it read in the code (no LLM). As right or as wrong as those facts."
+- No existing source module edited; `generate` added to `docs/diagrams/spectracer.modules.mmd`; `test_self.py` passes. Full suite: pending at the time of writing.
+- Demo page (`demo/app.py`, `demo/index.html`, standard library, this machine only, port 8765): generate, check, "add a wrong arrow", "remove an arrow", and a panel showing what was handed to the Lean checker and what it answered. Tried through its interface on the shop fixture (conforms; a planted arrow is "not found"; a removed arrow is listed as in the code and not drawn; a planted state transition is "not found") and seen once in a headless browser. The drawing library (Mermaid 10.9.3) is fetched into `.external/demo`, not into the repo.
+
+**Verdict:** bar met so far; the full suite is still to be run.
+
+**Added 2026-12-29, later:** full suite in the main folder: 798 tests pass (789 + 9 new), 835 s. Bar met. Demo page changed after the user tried it: (1) reported by the user: pressing "add a wrong arrow" again added the same arrow, so the count of errors stayed at 1; fixed, each press now adds a different arrow (three presses on the shop fixture give 3 "not found"); (2) at the user's request, the saved first drafts that Claude drew from reading the code can be loaded and checked. Their results today: itsdangerous classes 20 confirmed, 10 missing; tinydb classes 14 confirmed, 1 cannot confirm; tenacity classes 94 confirmed, 39 missing; websockets states 4 confirmed, 3 cannot confirm, 1 missing; tinydb, tenacity and cachetools module drafts and the cachetools class draft conform; (3) links missing from the diagram now have their own count on the page.
+
+**Notes:** a generated diagram agrees with the check by construction, since both use the same facts; it shows that writing and reading agree, not that the facts are true. The generator draws every class and link, with no summarising, so large packages give large pictures. Correction 2026-12-29: when this entry was first inserted, Claude's script cut the heading of Run 31 below and put it at the end of the file; repaired the same hour, no other text changed.
+
+---
+
+## 2026-12-28 — Run 31: fact graph, first half (built beside the current code; nothing switches over)
+
+**Change under test:** a new module that holds everything the readers produce in one graph. Points: modules, classes, methods, attributes, states. Lines: contains, inherits, uses, imports, calls, reads, writes, changes state. Every line carries which reader produced it, the file and line, and its standing (read, unproved, unknown). Unknown entries are lines too. The check keeps working as today and does not use the graph yet. Approved by the user on 2026-12-28. Baseline: commit d48d244. Built by a background agent in its own worktree, beside Run 30.
+
+**Bar (written 2026-12-28, before the work):**
+- Nothing existing changes: no existing module imports the new one; check and report outputs byte-identical with and without it.
+- Faithful: from the graph alone, the lists that `check.py` sends to Lean for class, module and state diagrams can be rebuilt, and they equal what `check.py` builds today, for every fixture diagram and for the five development repos, with both sources of class links.
+- Nothing lost: every unknown entry of every reader is in the graph with its reason and place; the counts match per kind.
+- Save and load: a graph written to a file and read back equals the original.
+- Queries, tested on fixtures: everything attached to one class; the path between two points; all lines of one kind or one standing.
+- The link side and the state side are compared inside the graph: any class one side has and the other lacks is listed (the cause of fault 8). The list is reported for the development projects.
+- Size and build time reported for pyparsing and rq. Standard library only for the graph itself.
+- The new module is drawn in `docs/diagrams`. No test deleted. Full suite passes.
+
+**Results:** pending. Stopped at the user's request on 2026-12-28 at about 17:54, before the hand-back: the graph module and its tests are written and four of the five development projects were measured; the full suite had not been run. Work kept in the agent's worktree and copied to `.external/wip/run31-wip.tgz`. No result is claimed.
+
+**Results (2026-12-29; resumed at the user's word; built and measured by the background agent, applied to the main folder by Claude; patch `.external/patches/run31.patch`):**
+- New `src/spectracer/graph.py` (850 lines) with `tests/graph_cases.py`, `tests/test_graph.py`, `tests/test_graph_real.py`. Points: package, module, class, function, attribute, state, outside. Lines: contains, inherits, uses, imports, calls, reads, writes, changes-state, unknown. Each line carries its reader, file, line and standing (read, unproved, unvouched, unknown; there is no "confirmed", and a line from mypy cannot be marked "read").
+- Nothing existing changes: no existing source module edited; none imports the graph (tested); check and report outputs with and without the module, 44 files identical.
+- Faithful: the lists rebuilt from the graph equal the lists `check.py` builds, as JSON text, for all 37 fixture diagram files (160 comparisons), made-up diagrams on all 23 fixture packages (1,152 class, 46 module, 864 state comparisons), and the five development projects (48 class and 2 module comparisons each, tenacity 64), with both sources of class links. No difference anywhere. The Lean checker is not run in these comparisons, and the readers are stood in for by ones that read each package once per process.
+- Gap filled by the agent: none of the five development projects has a state field, so rq and websockets were added for the state side (40 comparisons each, equal).
+- Nothing lost: unknown counts per reader and kind equal the readers' own on every fixture package (270 lines) and the five projects; each has file, line and reason.
+- Save and load: equal for all 23 fixtures and 22 projects.
+- Queries on the shop fixture: everything attached to one class; paths; lines by kind and by standing.
+- Link side against state side: 14 of 22 survey projects agree. Almost every difference is a class written inside a function, which the link side lists and the state side does not look in (html5lib 40, pymysql 6, h11 3, flask, jinja2, transitions and pyparsing 1 each). One disagreement between the two link sources: click's `_winconsole.Py_buffer`, listed by our parser and not by mypy.
+- Size and build time: pyparsing 1,022 points, 4,446 lines, 16.0 s (mypy 8.3 s), 1.3 MB saved; rq 1,353 points, 7,275 lines, 19.8 s (mypy 10.2 s), 2.0 MB. About 200 MB of memory at the peak.
+- Full suite in the agent's worktree: 824 tests pass, 1,090 s. In the main folder so far (with Runs 32 and 33 beside it): `test_graph.py` 29 pass, `test_self.py` 3 pass; the full suite there waits for Run 30.
+- In the main folder the module is drawn as `factgraph["spectracer.graph"]`, because a node named `graph` is a keyword in Mermaid itself (Claude's change to the agent's diagram lines); the class diagram gains the four graph classes and `CannotWrite` from Run 32; both self-reports regenerated.
+
+**Verdict:** bar met.
+
+**Notes (from the agent's report):** left undone: the made-up-diagram comparison on six survey projects with state fields (mopidy, pybreaker, pymysql, httpie, doit, anyio), stopped for long waits on the shared lock. For the second half: `check.py` builds its lists inline and needs a "facts in, lists out" split; the rule for which labels an outside write makes uncertain is copied into `graph.py` and Run 30 changes that rule, so the copy must be brought in line when both are merged; the error classes need one shared home; the readers cannot be handed facts already read, so one build reads the package at least three times; `state_machines` does not publish the classes it looked at; switches taken from the environment are not echoed in the readers' results; initial states and the reads and writes of `effects` carry no line number.
+
+**Added 2026-12-29 (Claude, asked by the user which reader to trust; from the saved graphs and by parsing the files, nothing run):**
+- Which classes exist: our parser and mypy give the same class list in 21 of 22 projects. The one difference, click's `_winconsole.Py_buffer`, sits below `assert sys.platform == "win32"`: mypy reads a file as the platform it runs on would run it and leaves the rest out; our parser lists it.
+- The state reader lacks 54 classes, all written inside functions (html5lib 40, pymysql 6, h11 3, and 1 each in pyparsing, flask, transitions, jinja2). Rough test on each (a field given two or more constant values, one of them outside `__init__`): none of the 54 holds a state-like field, so no state result in these projects was affected. The state reader says nothing about the classes it does not look into.
+- Call facts, as a measure of readiness for sequence diagrams: of the call sites the reader records, those tied to a known function or class against those listed as unknown: itsdangerous 70 to 33, tinydb 76 to 101, cachetools 75 to 98, tenacity 97 to 109, pyparsing 263 to 725, rq 798 to 1,140, websockets 764 to 1,016. Roughly 4 in 10 tied overall. The reader of calls does not use types.
+- Run 30, state at 15:40: the agent's full suite ran 832 tests with 20 failures, all in existing test files (`test_safety_net` 14, `test_values` 4, `test_state_doubt` 1, `test_types` 1); the agent is still at work and has handed back nothing.
+
+---
+
+## 2026-12-28 — Run 30: small fixes (faults 13, 15 in part, 17, 18)
+
+**Change under test:** four small changes, each behind its own switch, on by default. (13) The second guard of Run 22 no longer treats a module-level `del Name` as a rebinding, nor judges `self.Name(...)` by `self`. (15) Calls of the form `super().m(...)` and `super(Class, self).m(...)` are resolved to the parent's method where the parent is in the package, so they stop producing unknown entries. (17) An outside write or subclass write makes uncertain only the labels it could affect, not every label of the diagram. (18) The report says in words when a diagram conforms with nothing confirmed, lists the states that are "cannot confirm", and marks an omission that rests only on unvouched transitions. Approved by the user on 2026-12-28. Baseline: commit d48d244. Built by a background agent in its own worktree, beside Run 31.
+
+**Bar (written 2026-12-28, before the work):**
+- 13: the 4 false alarms recorded in Run 22 no longer fire; every fixture case of Run 22 that is a true rebinding still fires; the arrows lost to the false alarms are confirmed again.
+- 15: a fixture with each `super` form gives no unknown entry for a method the parent defines in the package, and still gives one when the parent is outside the package.
+- 17: fixtures where one outside write exists: a drawn label the write cannot be behind stays confirmed; one it could be behind is "cannot confirm". The rule is stated exactly. Hard rule: no planted false label is confirmed, here or in the fixtures of Runs 21 and 25.
+- 18: tested on a diagram where everything is "cannot confirm": the report states it in words; the states are listed; an unvouched omission is marked.
+- Each switch off: every existing output byte-identical to the baseline.
+- Cost and gain reported per development project: unknown entries removed; labels and arrows that move between confirmed and "cannot confirm".
+- No test deleted; a test whose expectation changes is pinned to the old switch value and gets a counterpart. Full suite passes.
+
+**Results:** pending. Stopped at the user's request on 2026-12-28 at about 17:54, before the hand-back: the code for the four fixes, three fixtures and a test file are written; the before and after outputs were captured; the switch-off comparison, the cost table and the full suite were not done. Work kept in the agent's worktree and copied to `.external/wip/run30-wip.tgz`. No result is claimed.
+
+**Results (2026-12-29; resumed at the user's word; built and measured by the background agent, applied to the main folder by Claude; patch `.external/patches/run30.patch`, 26 files):**
+- Four switches, all on by default: `SPECTRACER_SCOPE_FIXES` (13), `SPECTRACER_SUPER_CALLS` (15), `SPECTRACER_STATE_LABEL_DOUBT` (17; `narrow` or `any`), `SPECTRACER_REPORT_WORDING` (18). New: `tests/test_small_fixes.py` (48 tests) and three fixture packages (`alarms`, `supers`, `narrow`).
+- 13: met. pyparsing: the 4 false alarms of Run 22 are gone, unknown entries 170 to 166, 2 inheritance links and 1 uses link back; first-draft class diagram confirmed 181 to 184, cannot confirm 5 to 2, not found 0. True rebindings still fire (`tests/test_shadowing.py`, 24 tests, unchanged). Elsewhere: rq loses 7 false alarms and gains 1 uses link, and gets 1 new "mypy error" entry on the line where a false alarm used to be listed; jinja2 loses 1 false alarm; no link lost anywhere.
+- 15: met on the fixture; no gain on the development projects (0 entries removed under the defaults, where the bar already held at the baseline). The changes show only with `call_results=on`, and for `super(Ancestor, self).m`. Measured under `call_results=on` on the five development projects only.
+- 17: met. The rule, as stated by the agent and written in `check.py`: an outside write or subclass write whose written state X the tool could read makes the label "A to B by m" uncertain only if X is B, or the class's own code could change the field to B after the write (m's own code, with the methods it reaches by calls on `self`, holds a write that may be B or one the tool cannot read; or m is not a method read in the class and some method of the class holds such a write). X counts as read only for an Enum field with the safety net on, a plain `Enum.MEMBER` (or one module-level name bound once to it), and no odd setter, `__setattr__`, unlinked property or rebinding in play. Everything else is as before. No planted false label is confirmed under either rule: 0 of 6,051 on real state machines, 0 of 3,458 on fixture packages. Movement from "cannot confirm" to error: 208 of 4,134 planted false labels on real machines (all on `websockets.protocol.Protocol.state`), 115 of 949 on fixtures. The switch can only turn "cannot confirm" into an error, never into confirmed.
+- 18: met, on diagrams where nothing is confirmed: the report says so in words, lists the states, marks the unvouched omission.
+- Switches off: 362 captured output files byte-identical to the baseline with all four off together. Not run with each switch off singly. With the defaults on, 162 files differ.
+- Tests: no test deleted. First full run in the agent's worktree: 832 tests, 20 failures, all in existing tests whose expectation changed with the new defaults; 8 tests were pinned to the old switch value (`test_safety_net.py` 5, `test_values.py` 1, `test_state_doubt.py` 1, `test_types.py` 1), each with a counterpart in the new file. Second full run: 837 pass.
+- After both runs were in the main folder (Claude): 5 graph tests failed, as the Run 31 agent had warned, because `graph.py` holds a copy of the label rule. Claude brought the copy in line (`_could_be` as in `check.py`; `label_doubt` as a setting of the graph, handed to the state reader and to `cut_state`); `test_graph.py` 29 pass again. Full suite in the main folder with Runs 30 to 33 together: 904 tests pass (1,625 s), 2026-12-29 16:48.
+
+**Verdict:** bar met, with two shortfalls stated above: the switch-off comparison was done with all four off together and not one at a time, and 15 brought no gain on the development projects.
+
+**Notes:** limits of rule 17, from the agent: calls that leave the class are not followed; a property or `__setattr__` the tool cannot see could alter the written value; subclass writes in classes defined inside functions stay under the old rule. The rule now lives in two places (`check.py` and the copy in `graph.py`) until the second half of the fact graph gives it one home.
+
+---
+
 ## 2026-12-28 — Run 29: run-time recorder (state changes seen while code runs)
 
 **Change under test:** a new, separate module that records, while a program runs, each real change of a chosen class's state field: from which value, to which value, in which method. Built on `sys.monitoring` from the standard library. It adds a fourth kind of evidence, "seen in a run"; it changes no check result and no verdict. Approved by the user on 2026-12-28 (moved earlier in the order). Baseline: commit 6cac697. Starts when Run 25 hands back.
@@ -207,6 +406,7 @@ Each run is one dated section with:
 - Still able to confirm something false (the agent's own list): a path decided by anything other than a call-fixed parameter read by name (a local computed from it, another field, a global); an argument fixed in fact but not written as a literal; a property or `__setattr__` inherited from outside the package or defined in a subclass; descriptors, metaclasses. These are for the look-ahead and Run 27.
 - pybreaker loses all 9 arrows to an ordinary converting setter: the price of not reading setter bodies yet.
 - The 5 websockets finds were judged by the agent, not checked by Claude or the user.
+- Correction 2026-12-29 (Claude read the code, `websockets/legacy/protocol.py`, version 17.4): 4 of the 5 are truly impossible and 1 is not. `fail_connection` sets CLOSING only when its `code` is not `ABNORMAL_CLOSURE`. `drain` calls it with no argument (the default is `ABNORMAL_CLOSURE`), and `write_frame`, `ping` and `pong` reach it only through `drain`: for these four, "OPEN to CLOSING" cannot happen by that path, as the agent said. `keepalive_ping` calls it with `INTERNAL_ERROR` (line 1260), so its "OPEN to CLOSING" is a real transition, which the safety net now reports as "cannot confirm". That is a cost of the safety net (a true arrow withheld), not a false confirmation; the hard rule is untouched. The table's "5 new finds" should read 4.
 - `report.py` does not yet show the unvouched mark on an omission. Under `SPECTRACER_STATE_CANNOT_CONFIRM=arrows` an unvouched label is an error, not "cannot confirm".
 - A first version of the rule cost 16 arrows and 49 labels, mostly true transitions, and was narrowed before the hand-back.
 
@@ -977,5 +1177,4 @@ Real repo, first draft (18 classes, 14 inheritance links, 6 "uses" links drawn b
 **Verdict against the bar:** Q-a yes. Q-b not checked. Q-c not checked for class diagrams; at component level omitted arrows are reported but false arrows are not. Q-d not detected for classes; reported (without failing) for components. Q-e not checked. Q-f yes. Q-g exists, untested.
 
 **Notes:** Not tested: the compact-graph route's check that backtick-quoted symbols appear in cited lines, the drift command, larger repos. Component check needs one package per component; with all files in one package it found zero edges. Browser gate skipped (no Chrome), unrelated to evidence. Archify's own docs state a passing build "cannot prove execution or completeness".
-
 
