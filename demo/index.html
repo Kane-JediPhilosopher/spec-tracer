@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spec Tracer demo</title>
+<style>
+  :root { --ink:#1f2933; --soft:#52606d; --line:#d9e2ec; --bg:#f5f7fa; --ok:#0f7b4f; --okbg:#e3f9ee; --bad:#b42318; --badbg:#fde8e6; --warn:#8a5a00; --warnbg:#fff4d6; --accent:#1f5fbf; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:2px 0 0; color:var(--soft); }
+  main { padding:16px 24px 40px; max-width:1500px; margin:0 auto; }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:end; background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; }
+  label { display:block; font-size:12px; color:var(--soft); margin-bottom:3px; }
+  select, input[type=text] { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; min-width:220px; }
+  button { font:inherit; padding:7px 13px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.5; cursor:wait; }
+  .grid { display:grid; grid-template-columns:minmax(320px, 2fr) 3fr; gap:14px; margin-top:14px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
+  .card h2 { margin:0 0 8px; font-size:14px; color:var(--soft); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  textarea { width:100%; height:420px; font:13px/1.4 ui-monospace, Menlo, Consolas, monospace; border:1px solid var(--line); border-radius:6px; padding:8px; resize:vertical; }
+  #picture { overflow:auto; max-height:470px; text-align:center; }
+  #picture svg { max-width:100%; height:auto; }
+  .note { color:var(--soft); font-size:13px; margin-top:6px; min-height:18px; }
+  #verdict { margin-top:14px; border-radius:8px; padding:14px 16px; font-size:17px; font-weight:600; display:none; }
+  #verdict.ok { background:var(--okbg); color:var(--ok); display:block; }
+  #verdict.bad { background:var(--badbg); color:var(--bad); display:block; }
+  #verdict small { display:block; font-weight:400; font-size:13px; color:var(--ink); margin-top:3px; }
+  .three { display:grid; grid-template-columns:repeat(4, 1fr); gap:14px; margin-top:14px; }
+  .missing .count { color:var(--bad); }
+  .count { font-size:26px; font-weight:700; }
+  .confirmed .count { color:var(--ok); } .notfound .count { color:var(--bad); } .cannot .count { color:var(--warn); }
+  ul { margin:6px 0 0; padding-left:18px; } li { font:13px/1.4 ui-monospace, Menlo, Consolas, monospace; margin-bottom:3px; word-break:break-word; }
+  .muted { color:var(--soft); font-size:13px; }
+  details { margin-top:8px; } summary { cursor:pointer; color:var(--accent); }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; overflow:auto; max-height:260px; font-size:12px; }
+  .flow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0 10px; }
+  .step { border:1px solid var(--line); border-radius:6px; padding:6px 10px; background:var(--bg); font-size:13px; }
+  .step b { display:block; } .step.lean { border-color:var(--accent); background:#eaf2ff; }
+  .arrow { color:var(--soft); }
+  #error { display:none; margin-top:14px; background:var(--warnbg); color:var(--warn); border-radius:8px; padding:10px 14px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Spec Tracer</h1>
+  <p>Does the diagram match the code? Deterministic code reads the facts; a small proved Lean program gives the verdict.</p>
+</header>
+<main>
+  <div class="bar">
+    <div><label>Codebase</label><select id="project"></select></div>
+    <div><label>or a folder on this machine</label><input type="text" id="custom" placeholder="/path/to/python/package"></div>
+    <div><label>Diagram</label><select id="kind"><option value="classes">Classes</option><option value="modules">Modules</option></select></div>
+    <div><button id="generate">1. Generate diagram from code</button></div>
+    <div><button id="check">2. Check diagram against code</button></div>
+    <div><label>Diagrams an LLM drew from the code (saved as drawn)</label><select id="draft"></select></div>
+    <div><button id="load">Load LLM-drawn diagram</button></div>
+    <div><button class="ghost" id="add">Add a wrong arrow</button></div>
+    <div><button class="ghost" id="remove">Remove an arrow</button></div>
+  </div>
+  <div id="error"></div>
+  <div class="grid">
+    <div class="card"><h2>Diagram text (you can edit it)</h2><textarea id="text" spellcheck="false"></textarea><div class="note" id="note"></div></div>
+    <div class="card"><h2>Picture</h2><div id="picture"><span class="muted">Generate a diagram, or paste one on the left.</span></div></div>
+  </div>
+  <div id="verdict"></div>
+  <div class="three" id="lists" style="display:none">
+    <div class="card confirmed"><h2>Confirmed</h2><div class="count" id="n_confirmed">0</div><div class="muted">drawn, and found in the code</div></div>
+    <div class="card missing"><h2>Missing from the diagram</h2><div class="count" id="n_missing">0</div><div class="muted">in the code, between things that are drawn, but not drawn</div><ul id="l_missing"></ul></div>
+    <div class="card notfound"><h2>Not found</h2><div class="count" id="n_notfound">0</div><div class="muted">drawn, but the code has no such thing</div><ul id="l_notfound"></ul></div>
+    <div class="card cannot"><h2>Cannot confirm</h2><div class="count" id="n_cannot">0</div><div class="muted">not found, but the tool did not read everything there, so it will not call it an error</div><ul id="l_cannot"></ul></div>
+  </div>
+  <div class="card" id="leanbox" style="display:none; margin-top:14px">
+    <h2>Who decided this</h2>
+    <div class="flow">
+      <div class="step"><b>Diagram</b>drawn by a person, an LLM, or generated</div><span class="arrow">&#8594;</span>
+      <div class="step"><b>Facts from the code</b>read by Python and mypy (not proved)</div><span class="arrow">&#8594;</span>
+      <div class="step lean"><b>Lean checker</b>compares the two and gives the verdict (proved)</div><span class="arrow">&#8594;</span>
+      <div class="step"><b>Report</b>confirmed, not found, cannot confirm</div>
+    </div>
+    <div class="muted" id="leanline"></div>
+    <details><summary>What was handed to the Lean checker</summary><pre id="sent"></pre></details>
+    <details><summary>What the Lean checker answered</summary><pre id="received"></pre></details>
+    <details><summary>One of the proved statements behind the verdict</summary>
+      <p class="muted">In plain words: the checker's result is clean exactly when the diagram conforms to the code facts. Lean has checked this proof; it is not a test.</p>
+      <pre id="theorem"></pre></details>
+  </div>
+</main>
+<script src="/mermaid.min.js"></script>
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  var drawCount = 0;
+  if (window.mermaid) { mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral" }); }
+  function project() { var c = $("custom").value.trim(); return c || $("project").value; }
+  function busy(on) { ["generate", "check", "add", "remove", "load"].forEach(function (id) { $(id).disabled = on; }); document.body.style.cursor = on ? "progress" : ""; }
+  function showError(text) { $("error").textContent = text || ""; $("error").style.display = text ? "block" : "none"; }
+  function post(path, body) {
+    busy(true); showError("");
+    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { busy(false); if (data.error) { showError(data.error); throw new Error(data.error); } return data; },
+            function (e) { busy(false); showError(String(e)); throw e; });
+  }
+  function draw() {
+    var text = $("text").value;
+    if (!text.trim()) { return; }
+    if (!window.mermaid) { $("picture").innerHTML = '<span class="muted">The picture needs the drawing library; the text on the left is the diagram.</span>'; return; }
+    drawCount += 1;
+    mermaid.render("pic" + drawCount, text).then(function (out) { $("picture").innerHTML = out.svg; },
+      function (e) { $("picture").innerHTML = '<span class="muted">Cannot draw this text: ' + String(e.message || e).split("\n")[0] + '</span>'; });
+  }
+  function fill(id, items) {
+    var ul = $(id); ul.innerHTML = "";
+    (items || []).slice(0, 200).forEach(function (t) { var li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });
+    if (!items || !items.length) { var li = document.createElement("li"); li.textContent = "none"; li.style.color = "#9aa5b1"; ul.appendChild(li); }
+  }
+  function clearResult() { $("verdict").className = ""; $("verdict").style.display = "none"; $("lists").style.display = "none"; $("leanbox").style.display = "none"; }
+  function loadSubjects() {
+    var kind = $("kind"); while (kind.options.length > 2) { kind.remove(2); }
+    return post("/api/subjects", { project: project() }).then(function (d) {
+      d.subjects.forEach(function (s) { var o = document.createElement("option"); o.value = s; o.textContent = "States of " + s; kind.appendChild(o); });
+    }, function () {});
+  }
+  $("generate").onclick = function () {
+    clearResult(); $("note").textContent = "Reading the code...";
+    post("/api/generate", { project: project(), kind: $("kind").value }).then(function (d) {
+      $("text").value = d.text; $("note").textContent = "Generated from the facts read in the code. No LLM was used."; draw();
+    }, function () { $("note").textContent = ""; });
+  };
+  $("check").onclick = function () {
+    $("note").textContent = "Checking...";
+    post("/api/check", { project: project(), text: $("text").value }).then(function (d) {
+      var s = d.summary, v = $("verdict");
+      v.className = s.conforms ? "ok" : "bad";
+      v.innerHTML = (s.conforms ? "The diagram conforms to the code." : "The diagram does not conform to the code.") +
+        "<small>Verdict decided by the Lean checker. Facts read by " + (s.source || "Spec Tracer's own reader") + ". Took " + d.seconds + " s.</small>";
+      $("n_missing").textContent = s.missing; $("n_confirmed").textContent = s.confirmed; $("n_notfound").textContent = s.not_found; $("n_cannot").textContent = s.cannot_confirm;
+      fill("l_notfound", s.in_diagram_not_in_code); fill("l_cannot", s.cannot_confirm_list); fill("l_missing", s.in_code_not_in_diagram);
+      $("lists").style.display = "grid";
+      if (d.lean && d.lean.sent) {
+        $("leanbox").style.display = "block";
+        $("leanline").textContent = "The Lean checker answered in " + d.lean.seconds + " s.";
+        $("sent").textContent = JSON.stringify(d.lean.sent, null, 1);
+        $("received").textContent = JSON.stringify(d.lean.received, null, 1);
+        $("theorem").textContent = d.theorem || "";
+      }
+      $("note").textContent = ""; draw();
+    }, function () { $("note").textContent = ""; });
+  };
+  function change(how) {
+    post("/api/break", { project: project(), text: $("text").value, how: how }).then(function (d) {
+      $("text").value = d.text; $("note").textContent = d.note + "  Now press 2 to check."; clearResult(); draw();
+    }, function () {});
+  }
+  $("load").onclick = function () {
+    clearResult();
+    post("/api/draft", { name: $("draft").value }).then(function (d) {
+      $("custom").value = ""; $("project").value = d.project; $("text").value = d.text;
+      $("note").textContent = "Drawn by an LLM (Claude) from reading the code, before the tool was run on it. Press 2 to check it."; draw(); loadSubjects();
+    }, function () {});
+  };
+  $("add").onclick = function () { change("add"); };
+  $("remove").onclick = function () { change("remove"); };
+  $("text").addEventListener("change", draw);
+  $("project").onchange = function () { $("custom").value = ""; clearResult(); loadSubjects(); };
+  $("custom").onchange = function () { clearResult(); loadSubjects(); };
+  fetch("/api/projects").then(function (r) { return r.json(); }).then(function (d) {
+    d.projects.forEach(function (p) { var o = document.createElement("option"); o.value = p.path; o.textContent = p.name; $("project").appendChild(o); });
+    (d.drafts || []).forEach(function (p) { var o = document.createElement("option"); o.value = p.name; o.textContent = p.name; $("draft").appendChild(o); });
+    var auto = new URLSearchParams(location.search).get("auto");      // ?auto=check or ?auto=break runs the steps on load
+    loadSubjects().then(function () {
+      if (!auto) { return; }
+      if (auto === "draft") {
+        return post("/api/draft", { name: $("draft").value }).then(function (d) {
+          $("project").value = d.project; $("text").value = d.text; draw(); $("check").click();
+        });
+      }
+      post("/api/generate", { project: project(), kind: $("kind").value }).then(function (d) {
+        $("text").value = d.text; draw();
+        if (auto === "break") {
+          return post("/api/break", { project: project(), text: d.text, how: "add" }).then(function (b) { $("text").value = b.text; $("note").textContent = b.note; draw(); });
+        }
+      }).then(function () { $("check").click(); });
+    });
+  });
+</script>
+</body>
+</html>
