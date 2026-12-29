@@ -1,0 +1,16 @@
+classDiagram
+    class Compat["alarms.cases.Compat"]
+    class ReadsDeleted["alarms.cases.ReadsDeleted"]
+    class Holder["alarms.cases.Holder"]
+    class Actions["alarms.cases.Holder.Actions"]
+    class Swapper["alarms.cases.Swapper"]
+    class SwapperPlain["alarms.cases.Swapper.Plain"]
+    class Rebound["alarms.cases.Rebound"]
+    class Flags2["alarms.cases.Flags2"]
+    class Flags["alarms.parts.Flags"]
+    class Wheel["alarms.parts.Wheel"]
+    Compat --|> Flags
+    ReadsDeleted ..> Wheel
+    Holder ..> Actions
+    Swapper ..> SwapperPlain
+    Rebound ..> Flags2

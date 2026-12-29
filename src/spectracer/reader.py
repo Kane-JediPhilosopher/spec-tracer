@@ -41,6 +41,14 @@ def types_mode(types: str | None = None) -> str:
     return chosen
 
 
+def switch(value: str | None, variable: str, what: str) -> str:
+    """One of the Run 30 switches: "on" (the default) or "off", from the argument or else the environment."""
+    chosen = value if value is not None else (os.environ.get(variable) or "on")
+    if chosen not in ("on", "off"):
+        raise ValueError(f"{what} must be 'on' or 'off', not {chosen!r}")
+    return chosen
+
+
 def read_file(path: Path, guarded: bool = True, raw: bool = False, scopes: bool = True, quiet: bool = False):
     """(text, tree, None) for a file that can be read, (None, None, (line, reason)) for one that cannot.
     guarded False: nothing is caught, as before Run 27. raw: the file is given to the parser as bytes (so

@@ -232,6 +232,7 @@ class Switch(unittest.TestCase):
             with self.assertRaises(ValueError):
                 state_machines(VALUES)
 
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_LABEL_DOUBT": "any"})      # Run 30: pinned to the label rule of before; counterpart in test_small_fixes.py (TheFactsUnderTheNarrowRule)
     def test_older_fixtures_give_the_same_result_either_way(self):
         for package in OLDER:
             with self.subTest(package=package.name):

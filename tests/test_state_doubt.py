@@ -236,7 +236,7 @@ class Report(unittest.TestCase):
 
     def test_the_report_can_be_written_when_a_drawn_state_is_an_unread_member(self):
         text = diagram("crossing-signal")
-        report = render(check(text, DOUBT), text, "Crossing.signal")
+        report = render(check(text, DOUBT), text, "Crossing.signal", wording="off")      # Run 30: pinned to the wording of before; counterpart in test_small_fixes.py (ReportWording)
         self.assertIn("- link: STOP --> GO — unverified", report)                        # the arrow to the unread member
         self.assertNotIn("- state: GO", report)                                          # not listed as an error
 

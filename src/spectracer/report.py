@@ -4,9 +4,19 @@ PlantUML (see spectracer.check); for PlantUML the report names the notation and 
 A drawn arrow is shown in one of three ways: confirmed (counted, a matching fact exists),
 not found (an error, under "In the diagram, not in the code"), or could not be confirmed
 (under its own heading, labelled unverified). An arrow with no matching fact is never
-presented as checked."""
+presented as checked.
+
+Wording added in Run 30 (the wording argument of render, or the environment variable SPECTRACER_REPORT_WORDING;
+"on" is the default, "off" gives every report exactly as before Run 30):
+  - A diagram that conforms although no drawn arrow and no method label was confirmed gets a paragraph that
+    says so in plain words, straight after the verdict: the verdict then means only that nothing drawn was
+    shown to be wrong.
+  - For a state diagram the method labels are counted beside the arrows, and the drawn states that could not
+    be confirmed (unread members of the Enum) are counted, and listed under "Could not be confirmed".
+  - An omission that rests only on transitions the tool cannot vouch for (Run 25) is marked "unvouched"."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -25,7 +35,11 @@ def _edge(kind: str, edge: list[str]) -> str:
     return f"{edge[0]} {_WORDS[kind]} {edge[1]}"
 
 
-def render(result: dict, diagram_text: str, title: str, package_dir: str | Path | None = None) -> str:
+def render(result: dict, diagram_text: str, title: str, package_dir: str | Path | None = None, wording: str | None = None) -> str:
+    wording = wording if wording is not None else (os.environ.get("SPECTRACER_REPORT_WORDING") or "on")
+    if wording not in ("on", "off"):
+        raise ValueError(f"wording must be 'on' or 'off', not {wording!r}")
+    plain = wording == "on"                 # Run 30
     things = _THINGS[result["kind"]]
     lines = [f"# Spec Tracer report: {title}", ""]
     verdict = "conforms" if result["conforms"] else "does not conform"
@@ -38,16 +52,38 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
         label = ("**Label: statically checked.** Each drawn state and transition was compared with the transitions a "
                  "deterministic analysis found the methods can make. That analysis may allow a transition that never "
                  "happens; it is not a proof about how the code runs. Free-text labels are not checked.")
-    if unconfirmed:
+    labels = result.get("label_outcomes") if plain and result["kind"] == "state" else None
+    unsure_states = result.get("cannot_confirm_states", []) if plain and result["kind"] == "state" else []
+    unsure_labels = labels["cannot_confirm"] if labels else 0
+    if unsure_labels or unsure_states:      # Run 30: the labels and states that could not be confirmed are named too
+        label += (f" This label does not cover the arrows, method labels and states listed under \"Could not be confirmed\" "
+                  f"({unconfirmed + unsure_labels + len(unsure_states)} here): no matching fact was found for them, and they are unverified.")
+    elif unconfirmed:
         label += (f" This label does not cover the arrows listed under \"Could not be confirmed\" ({unconfirmed} here): "
                   "no matching fact was found for them, and they are unverified.")
+    count = lambda n, word: f"{n} {word}{'' if n == 1 else 's'}"
+    extra = []
+    if plain and result["conforms"] and unconfirmed + unsure_labels + len(unsure_states) and not counts["confirmed"] + (labels["confirmed"] if labels else 0):
+        left = [count(unconfirmed, "arrow")] * bool(unconfirmed) + [count(unsure_labels, "method label")] * bool(unsure_labels) \
+            + [count(len(unsure_states), "state")] * bool(unsure_states)
+        extra += [f"**Nothing was confirmed.** The diagram \"conforms\" only in the sense that nothing drawn was shown to be wrong. "
+                  f"No drawn arrow{' and no method label' if labels else ''} has a matching fact in the code: "
+                  f"{' and '.join([', '.join(left[:-1]), left[-1]] if len(left) > 1 else left)} could not be checked at all. "
+                  "This verdict is not evidence that the diagram matches the code.", ""]
+    if labels:
+        extra += [f"**Drawn method labels:** {labels['confirmed']} confirmed, {labels['not_found']} not found, "
+                  f"{labels['cannot_confirm']} could not be confirmed (unverified).", ""]
+    if unsure_states:
+        extra += [f"**Drawn states:** {count(len(unsure_states), 'state')} could not be confirmed (unverified): {', '.join(unsure_states)}.", ""]
     lines += [
         f"**Verdict:** the diagram **{verdict}** to the code (decided by the Lean checker). "
         f"{arrows(unconfirmed)} could not be confirmed{' and ' + ('is' if unconfirmed == 1 else 'are') + ' unverified' if unconfirmed else ''}.",
         "",
+        *extra[:2 if extra and extra[0].startswith("**Nothing") else 0],
         f"**Drawn arrows:** {counts['confirmed']} confirmed, {counts['not_found']} not found, "
         f"{unconfirmed} could not be confirmed (unverified).",
         "",
+        *extra[2 if extra and extra[0].startswith("**Nothing") else 0:],
         label,
         "",
     ]
@@ -115,13 +151,22 @@ def render(result: dict, diagram_text: str, title: str, package_dir: str | Path 
                 note = f" [could hide {fine[tuple(item)][0]['could_hide']}: {fine[tuple(item)][0]['why']}; worked out by unproved Python]" if why else ""
             more = f", and {len(why) - 1} more" if len(why) > 1 else ""
             unsure.append(f"- link: {_edge(kind, item)} — unverified" + (f"; it could be hiding at: {why[0]}{more}" if why else "") + note)
+    for state in unsure_states:             # Run 30
+        why = result.get("cannot_confirm_states_because", {}).get(state, [])
+        more = f", and {len(why) - 1} more" if len(why) > 1 else ""
+        unsure.append(f"- state: {state} — unverified; it is bound in the Enum by a statement the tool could not read"
+                      + (f": {why[0]}{more}" if why else ""))
     lines += unsure or ["None."]
     lines.append("")
 
     lines += ["## In the code, not in the diagram", "", "Only links between drawn elements are listed."] if result["omissions"] else []
-    missing = [f"- {_edge(kind, item['edge'])}{' by ' + ', '.join(item['by']) if 'by' in item else ''} ({item['at']})"
+    mark = lambda item: " — unvouched: found only on a path the tool cannot vouch for" if plain and item.get("unvouched") else ""
+    missing = [f"- {_edge(kind, item['edge'])}{' by ' + ', '.join(item['by']) if 'by' in item else ''} ({item['at']}){mark(item)}"
                for kind, items in result["omissions"].items() for item in items]
     lines += [""] + (missing or ["None."]) + [""]
+    if plain and any(item.get("unvouched") for items in result["omissions"].values() for item in items):
+        lines += ["An omission marked \"unvouched\" rests only on a state change the tool cannot vouch for (the reasons are under "
+                  "\"Unknown\"): the code may never make it. It is listed so that no change the code could make is left out.", ""]
 
     lines += ["## Unknown", "", "Names on drawn elements that the extractor could not resolve. A link may be hiding here."]
     lines += [""] + ([f"- {u['from']}: {u['kind']} {u['text']!r} ({u['file']}:{u['line']})" for u in result["unknown"]] or ["None."]) + [""]

@@ -18,7 +18,7 @@ graph is one record of one reader. The readers, by the name the graph gives them
 THE SCHEMA (version 1). A graph is five things: root, settings, readers, points, lines.
 
   root      the name of the package's folder
-  settings  the switches the graph was built under: "types" and "safety_net" as resolved, "sources" (which of
+  settings  the switches the graph was built under: "types", "safety_net" and "label_doubt" (Run 30) as resolved, "sources" (which of
             "ast" and "mypy" were read), "start" (the start marker of state machines), and "environment" (the
             SPECTRACER_* variables that were set, since the readers obey them)
   readers   reader -> what it gave that is not a list of records (mypy's "source" and "notes", the count of
@@ -98,7 +98,8 @@ POINT_KINDS = ("package", "module", "class", "function", "attribute", "state", "
 LINE_KINDS = ("contains", "inherits", "uses", "imports", "calls", "reads", "writes", "changes-state", "unknown")
 READERS = ("modules", "extract", "mypy", "hiding", "effects", "state_machines")
 _SWITCHES = ("SPECTRACER_STATE_TYPES", "SPECTRACER_STATE_SAFETY_NET", "SPECTRACER_STATE_VALUES", "SPECTRACER_STATE_ENUMS",
-             "SPECTRACER_STATE_PROPERTIES", "SPECTRACER_SCOPE_CHECK", "SPECTRACER_CALL_RESULTS")
+             "SPECTRACER_STATE_PROPERTIES", "SPECTRACER_SCOPE_CHECK", "SPECTRACER_CALL_RESULTS",
+             "SPECTRACER_STATE_LABEL_DOUBT", "SPECTRACER_SUPER_CALLS", "SPECTRACER_SCOPE_FIXES")
 _ORDER = "_order"       # in a line's data: the key order of the reader's record, kept only where it is not the usual one
 
 # The usual key order of each reader's records.
@@ -118,6 +119,8 @@ _MACHINE = ("class", "file", "line", "states", "initial", "transitions", "unknow
 _BY_ITS_METHOD = ("write", "setattr", "nested-write", "recursion", "property-write",
                   "setter-not-read", "setattr-override", "argument-switched")
 _NEVER_A_METHOD = ("initial", "enum-member")
+_NARROWED = ("subclass-write", "outside-write")        # Run 30, as in check.py: the kinds the "narrow" rule reads the written state of
+_LABEL_DOUBT = ("narrow", "any")
 
 
 class GraphError(ValueError):
@@ -567,11 +570,21 @@ class Graph:
             raise SubjectNotInGraph(f"{len(found)} state fields in the code match {subject!r}")
         return found[0]
 
-    def cut_state(self, diagram, rule: str = "all") -> dict:
+    def cut_state(self, diagram, rule: str = "all", label_doubt: str | None = None) -> dict:
         """The lists for a state diagram (check._check_states). rule: "all" or "arrows" (the state_cannot_confirm
-        switch). The safety net is as the graph was built: settings["safety_net"]."""
+        switch). The safety net is as the graph was built: settings["safety_net"].
+        label_doubt: the Run 30 switch, "narrow" or "any"; by default as the graph was built (settings["label_doubt"]).
+        A graph built under "any" does not hold what "narrow" needs, so asking it for "narrow" is refused."""
         if rule not in ("all", "arrows"):
             raise GraphError(f"state_cannot_confirm must be 'all' or 'arrows', not {rule!r}")
+        built = self.settings.get("label_doubt", "any")
+        label_doubt = label_doubt or built
+        if label_doubt not in _LABEL_DOUBT:
+            raise GraphError(f"label_doubt must be one of {_LABEL_DOUBT}, not {label_doubt!r}")
+        if label_doubt == "narrow" and built != "narrow":
+            raise GraphError('this graph was built with label_doubt "any"; build it with "narrow" to cut under that rule')
+        if rule != "all":           # as check._check_states: labels are never uncertain under "arrows"
+            label_doubt = "any"
         machine = self.machine_for(diagram.subject)
         start = self.settings["start"]
         states, initial, labels = list(diagram.states), list(diagram.initial), [dict(l) for l in diagram.method_labels]
@@ -620,7 +633,8 @@ class Graph:
             state_link = lambda s: [f"state\n{json.dumps(s)}", "state\n"]
             label_link = lambda a, b, m: [f"label\n{json.dumps([a, b, m])}", f"method\n{json.dumps(m)}"]
             drawn_labels = [(label_link(l["from"], l["to"], l["label"]), l) for l in labels]
-            could = [_could_be(l["label"], machine["unknown"]) for _, l in drawn_labels]
+            own = machine.get("own_writes") if label_doubt == "narrow" else None      # Run 30; None: every entry is read as before
+            could = [_could_be(l["label"], machine["unknown"], l["to"], own) for _, l in drawn_labels]
             payload["diagram"]["inherits"] = [link for link, _ in drawn_labels] + [state_link(s) for s in states]
             payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in facts]
                                            + [state_link(s) for s in machine["states"]])
@@ -666,18 +680,28 @@ def _unique_text(items) -> list[str]:
     return out
 
 
-def _could_be(label: str, unknown: list[dict]) -> list[dict]:
-    """The "unknown" entries of a state machine that could be the method named by a label (as check._could_be, Run 21)."""
-    return [u for u in unknown if u["kind"] not in _NEVER_A_METHOD
-            and (u["kind"] not in _BY_ITS_METHOD or u["method"] == label)]
+def _could_be(label: str, unknown: list[dict], to: str | None = None, own: dict | None = None) -> list[dict]:
+    """The "unknown" entries of a state machine that could be the method named by a label (as check._could_be: the rule
+    of Run 21, and with own, the machine's "own_writes", the "narrow" rule of Run 30). A copy; the rule's home is check.py."""
+    out = []
+    for u in unknown:
+        if u["kind"] in _NEVER_A_METHOD or (u["kind"] in _BY_ITS_METHOD and u["method"] != label):
+            continue
+        if own is not None and u["kind"] in _NARROWED and "writes" in u and u["writes"] != to:
+            reach = [own[label]] if label in own else list(own.values())
+            if not any(code["any"] or to in code["states"] for code in reach):
+                continue
+        out.append(u)
+    return out
 
 
 def build(package_dir: str | Path, types: str | None = None, safety_net: str | None = None,
-          sources: tuple | None = None, verify: bool = True) -> Graph:
+          sources: tuple | None = None, verify: bool = True, label_doubt: str | None = None) -> Graph:
     """One graph for a package, from the results of the existing readers.
 
     types: the Run 27 switch, handed to every reader ("on" by default, or SPECTRACER_STATE_TYPES).
     safety_net: the Run 25 switch, handed to the state reader ("on" by default, or SPECTRACER_STATE_SAFETY_NET).
+    label_doubt: the Run 30 switch, handed to the state reader ("narrow" by default, or SPECTRACER_STATE_LABEL_DOUBT).
     sources: which sources of class links to read, of "ast" and "mypy". By default both where the pinned mypy can be
     used, and "ast" alone where it cannot; asking for "mypy" where it cannot be used raises MypyUnavailable.
     verify: check, before the graph is returned, that every reader's result comes back out of it unchanged, and
@@ -691,11 +715,14 @@ def build(package_dir: str | Path, types: str | None = None, safety_net: str | N
     safety_net = safety_net or os.environ.get("SPECTRACER_STATE_SAFETY_NET") or "on"
     if safety_net not in ("on", "off"):
         raise GraphError(f"safety_net must be 'on' or 'off', not {safety_net!r}")
+    label_doubt = label_doubt or os.environ.get("SPECTRACER_STATE_LABEL_DOUBT") or "narrow"
+    if label_doubt not in _LABEL_DOUBT:
+        raise GraphError(f"label_doubt must be one of {_LABEL_DOUBT}, not {label_doubt!r}")
     if sources is None:
         sources = ("ast", "mypy") if mypy_reader.available() else ("ast",)
     if not sources or any(s not in ("ast", "mypy") for s in sources):
         raise GraphError(f"sources must be of 'ast' and 'mypy', not {sources!r}")
-    graph = Graph(root.name, {"types": types, "safety_net": safety_net, "sources": [s for s in ("ast", "mypy") if s in sources],
+    graph = Graph(root.name, {"types": types, "safety_net": safety_net, "label_doubt": label_doubt, "sources": [s for s in ("ast", "mypy") if s in sources],
                               "start": behaviour.START, "environment": {k: os.environ[k] for k in _SWITCHES if os.environ.get(k)}})
     package = graph.add_point(pid("package", root.name))
     given: dict[str, object] = {}
@@ -792,7 +819,7 @@ def build(package_dir: str | Path, types: str | None = None, safety_net: str | N
                 attr, _, member = text.partition(".")
                 graph.add_line("calls", me, pid("attribute", f"{cid}.{attr}"), "effects", READ, found["file"], None, {"member": member, "text": text})
 
-    machines = timed("state_machines", lambda: behaviour.state_machines(root, safety_net=safety_net, types=types))
+    machines = timed("state_machines", lambda: behaviour.state_machines(root, safety_net=safety_net, types=types, label_doubt=label_doubt))
     graph.readers["state_machines"] = {}
     for machine in machines:
         cid, field = machine["class"], machine["field"]

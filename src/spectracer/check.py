@@ -110,6 +110,37 @@ give the exact rule for what the code analysis cannot vouch for:
          behaviour.py), so arrows that rest on them are "cannot confirm" by the rule that was there before.
          A result has one more key, "state_safety_net": the rule and the unvouched transitions.
 
+State diagrams: which labels an outside write or a subclass write makes uncertain (Run 30). The switch is the
+state_label_doubt argument of check, or the environment variable SPECTRACER_STATE_LABEL_DOUBT:
+  "any"     exactly as before Run 30: such an entry can make any label uncertain (the Run 21 rule above).
+  "narrow"  (the default) an "unknown" entry of kind "subclass-write" or "outside-write" for which the code
+            analysis could read the state written (its key "writes", say X; behaviour.py gives the conditions,
+            and they hold only for a field of Enum members with the safety net on) can make the label
+            "A --> B : m" uncertain only in one of these two cases:
+              (1) X is B: the write itself could be the change to B that the label claims;
+              (2) the class's own code could change the field to B after the write: m is a method the
+                  analysis read in the class and its code (its body and the bodies of the methods of the
+                  class it reaches by calls on self; the machine's "own_writes") holds a write of the field
+                  that may be B, or a write or call whose effect on the field is not read ("any"); or m is
+                  not a method read in the class (a method of a subclass, an inherited method, a function)
+                  and the code of some method of the class does.
+            In every other case that entry is not a reason for that label. An entry with no "writes" key (a
+            value that is not a plain Enum.MEMBER, a field of strings or numbers, a write that may pass
+            through a setter, the safety net off) can make any label uncertain, as before, and so can
+            "property-not-linked", "unreadable-file" and any kind not named here. Entries that name their
+            method are read as before. A label is "cannot confirm" when at least one entry is left as a
+            reason, and an error when none is; a label with a fact behind it is confirmed either way, so the
+            switch can never confirm anything.
+            Why (2): what a label claims is the state after m as a whole. A write from outside can happen in
+            the middle of m (m calls something the tool does not follow, which makes the write), after which
+            m's own code moves the field on to B on a path the analysis took to be closed.
+            Limits, stated and not guessed away: the tool does not follow calls that leave the class, so a
+            write from outside followed by a call back into another method of the class, one that m does not
+            reach by calls on self, is not seen as being behind m's label; and a write x.f = V is taken to
+            leave the field at V, which a property or __setattr__ the tool has not seen (defined outside the
+            package, or put on the class while the program runs) could change.
+            A result has one more key, "state_label_doubt": the rule. Unproved Python, as the lists of Run 21.
+
 The Run 27 route (the state_types argument of check, or SPECTRACER_STATE_TYPES; "on" is the default and "off"
 gives every result exactly as before Run 27). The switch is passed on to every module that reads the package;
 reader.py, extract.py, mypy_facts.py and behaviour.py say what each reads differently. What this module adds:
@@ -153,6 +184,8 @@ _STATE_RULES = ("all", "arrows")
 _BY_ITS_METHOD = ("write", "setattr", "nested-write", "recursion", "property-write",
                   "setter-not-read", "setattr-override", "argument-switched")      # the last three: Run 25
 _NEVER_A_METHOD = ("initial", "enum-member")
+_NARROWED = ("subclass-write", "outside-write")        # Run 30: the kinds the "narrow" rule reads the written state of
+_LABEL_DOUBT = ("narrow", "any")
 
 _DEFAULT_CHECKER = Path(__file__).resolve().parents[2] / "lean" / ".lake" / "build" / "bin" / "spectracer-check"
 
@@ -228,12 +261,24 @@ def _because(doubt: dict[str, list[str]], edges: list[list[str]]) -> dict[str, l
     return {start: doubt[start] for start in sorted({e[0] for e in edges}) if start in doubt}
 
 
-def _could_be(label: str, unknown: list[dict]) -> list[dict]:
+def _could_be(label: str, unknown: list[dict], to: str | None = None, own: dict | None = None) -> list[dict]:
     """The "unknown" entries of a state machine that could be the method named by a label making a
     transition (Run 21). An entry met while following one method counts only for that method; an entry
-    for a write the analysis did not follow counts for any; "initial" and "enum-member" never count."""
-    return [u for u in unknown if u["kind"] not in _NEVER_A_METHOD
-            and (u["kind"] not in _BY_ITS_METHOD or u["method"] == label)]
+    for a write the analysis did not follow counts for any; "initial" and "enum-member" never count.
+    own (Run 30, the "narrow" rule; None for the rule as it was): the machine's "own_writes". A subclass write or
+    an outside write known to leave the field in state X then counts for a label on a transition to the state
+    "to" only if X is that state, or the code of the method (of every method, when the label names none that was
+    read) may write that state or something that is not read. See the module notes."""
+    out = []
+    for u in unknown:
+        if u["kind"] in _NEVER_A_METHOD or (u["kind"] in _BY_ITS_METHOD and u["method"] != label):
+            continue
+        if own is not None and u["kind"] in _NARROWED and "writes" in u and u["writes"] != to:
+            reach = [own[label]] if label in own else list(own.values())
+            if not any(code["any"] or to in code["states"] for code in reach):
+                continue
+        out.append(u)
+    return out
 
 
 def _coverage(drawn: list[str], in_code: list[str]) -> dict:
@@ -249,7 +294,7 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
           facts: str | None = None, cross_check: bool | None = None, record: str | None = None,
           notations: str | None = None, cannot_confirm: str | None = None,
           state_cannot_confirm: str | None = None, state_safety_net: str | None = None,
-          state_types: str | None = None) -> dict:
+          state_types: str | None = None, state_label_doubt: str | None = None) -> dict:
     """uses: "all" (the default) counts a class as using another when it names it in an
     annotation or anywhere in its body; "annotations" goes back to annotations only, the
     rule before 2026-12-22. The environment variable SPECTRACER_USES sets the default.
@@ -286,7 +331,12 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     notes here and in behaviour.py.
 
     state_types (every kind of diagram, despite the name): "on" (the default since Run 27): the package is read
-    by the Run 27 route (see the module notes); "off": as before Run 27. SPECTRACER_STATE_TYPES sets the default."""
+    by the Run 27 route (see the module notes); "off": as before Run 27. SPECTRACER_STATE_TYPES sets the default.
+
+    state_label_doubt (state diagrams only): "narrow" (the default since Run 30): an outside write or a subclass
+    write whose written state the tool can read makes uncertain only the labels it could be behind; "any": it
+    makes every label uncertain, as before Run 30. SPECTRACER_STATE_LABEL_DOUBT sets the default. See the module
+    notes for the exact rule."""
     state_types = reader.types_mode(state_types)
     notations = notations or os.environ.get("SPECTRACER_NOTATIONS", "all")
     if notations not in ("all", "mermaid"):
@@ -295,21 +345,21 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
         # the parser is used directly, so every line number is a line of the PlantUML text
         diagram = plantuml.parse(diagram_text)
         result = _check(diagram, package_dir, uses, facts, cross_check, record, "plantuml", cannot_confirm, state_cannot_confirm,
-                        state_safety_net, state_types)
+                        state_safety_net, state_types, state_label_doubt)
         result["notation"] = "plantuml"
         result["ignored"] = plantuml.ignored_counts(diagram_text)
         return result
     return _check(parse(diagram_text), package_dir, uses, facts, cross_check, record, "mermaid", cannot_confirm, state_cannot_confirm,
-                  state_safety_net, state_types)
+                  state_safety_net, state_types, state_label_doubt)
 
 
 def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None, cross_check: bool | None,
            record: str | None, notation: str, rule: str | None, state_rule: str | None = None,
-           state_net: str | None = None, types: str = "off") -> dict:
+           state_net: str | None = None, types: str = "off", label_doubt: str | None = None) -> dict:
     if isinstance(diagram, ModuleDiagram):
         return _check_modules(diagram, package_dir, types)
     if isinstance(diagram, StateDiagram):
-        return _check_states(diagram, package_dir, notation, state_rule, state_net, types)
+        return _check_states(diagram, package_dir, notation, state_rule, state_net, types, label_doubt)
     uses = uses or os.environ.get("SPECTRACER_USES", "all")
     if uses not in ("all", "annotations"):
         raise ValueError(f"uses must be 'all' or 'annotations', not {uses!r}")
@@ -469,7 +519,7 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path, types: str =
 
 
 def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str = "mermaid", rule: str | None = None,
-                  net: str | None = None, types: str = "off") -> dict:
+                  net: str | None = None, types: str = "off", label_doubt: str | None = None) -> dict:
     """States stand in for classes, transitions for "uses" links, and the start marker is
     one more state. A one-word label is sent as a link from the transition to the method.
     When the state machine has any "unknown" entry, every state (and the start marker) is
@@ -486,7 +536,12 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         raise SubjectNotFound("a state diagram must name its subject in a title line, as 'title Class.field'" if notation == "plantuml" else
                               "a state diagram must name its subject in a title block, as 'title: Class.field'")
     class_name, _, field = diagram.subject.rpartition(".")
-    machines = [m for m in state_machines(package_dir, safety_net=net, types=types)
+    label_doubt = label_doubt or os.environ.get("SPECTRACER_STATE_LABEL_DOUBT") or "narrow"
+    if label_doubt not in _LABEL_DOUBT:
+        raise ValueError(f"state_label_doubt must be one of {_LABEL_DOUBT}, not {label_doubt!r}")
+    if rule != "all":           # labels are never uncertain under "arrows": nothing to narrow, and the result stays as it was
+        label_doubt = "any"
+    machines = [m for m in state_machines(package_dir, safety_net=net, types=types, label_doubt=label_doubt)
                 if m["field"] == field and (m["class"] == class_name or m["class"].split(".")[-1] == class_name)]
     if len(machines) != 1:
         raise SubjectNotFound(f"{len(machines)} state fields in the code match {diagram.subject!r}")
@@ -543,7 +598,8 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         state_link = lambda s: [f"state\n{json.dumps(s)}", "state\n"]
         label_link = lambda a, b, m: [f"label\n{json.dumps([a, b, m])}", f"method\n{json.dumps(m)}"]
         drawn_labels = [(label_link(l["from"], l["to"], l["label"]), l) for l in diagram.method_labels]
-        could = [_could_be(l["label"], machine["unknown"]) for _, l in drawn_labels]
+        own = machine.get("own_writes") if label_doubt == "narrow" else None      # Run 30; None: every entry is read as before
+        could = [_could_be(l["label"], machine["unknown"], l["to"], own) for _, l in drawn_labels]
         payload["diagram"]["inherits"] = [link for link, _ in drawn_labels] + [state_link(s) for s in diagram.states]
         payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in facts]
                                        + [state_link(s) for s in machine["states"]])
@@ -615,6 +671,9 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
         skipped = reader.skipped_files(package_dir)
         if skipped:
             result["skipped_files"] = skipped
+    if label_doubt == "narrow" and rule == "all":       # Run 30; with "any" a result has no such key
+        result["state_label_doubt"] = {"rule": label_doubt, "in_use": "own_writes" in machine,
+                                       "worked_out_by": "unproved Python (spectracer.check, spectracer.behaviour)"}
     if net == "on":             # Run 25; with "off" a result has none of these keys
         # the rule, and what the code analysis listed as resting on logic it does not follow: no drawn arrow or label was
         # confirmed on the strength of these

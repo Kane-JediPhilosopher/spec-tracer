@@ -121,6 +121,7 @@ class OddSetters(unittest.TestCase):
         self.assertEqual(r["hallucinations"]["labels"], [["A --> C", "go"]])
         self.assertFalse(r["conforms"])
 
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_LABEL_DOUBT": "any"})      # Run 30: pinned to the label rule of before; counterpart in test_small_fixes.py (TheFactsUnderTheNarrowRule)
     def test_plain_defaults_and_storing_properties_are_not_odd(self):
         for cls, field in (("Plain", "mode"), ("Stored", "stage"), ("CallForm", "_mode")):
             with self.subTest(cls=cls):
@@ -204,15 +205,18 @@ class ArgumentSwitched(unittest.TestCase):
         self.assertEqual(check(drawn("Boot.temp", "[*] --> B", "B --> A : cool"), NET, state_safety_net="off")["outcomes"],
                          {"confirmed": 2, "not_found": 0, "cannot_confirm": 0})
 
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_LABEL_DOUBT": "any"})      # Run 30: pinned to the label rule of before; counterpart in test_small_fixes.py (TheFactsUnderTheNarrowRule)
     def test_a_parameter_of_the_entry_method_itself_is_free(self):
         self.assertEqual(json.dumps(machine("Gate", "pos")), json.dumps(machine("Gate", "pos", safety_net="off")))
         r = check(drawn("Gate.pos", "[*] --> A", "A --> B : move", "B --> A"), NET)
         self.assertEqual(r["hallucinations"]["transitions"], [["B", "A"]])                   # a false arrow is still an error
         self.assertEqual(r["outcomes"], {"confirmed": 2, "not_found": 1, "cannot_confirm": 0})
 
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_LABEL_DOUBT": "any"})      # Run 30: pinned to the label rule of before; counterpart in test_small_fixes.py (TheFactsUnderTheNarrowRule)
     def test_a_parameter_test_that_does_not_decide_the_state(self):
         self.assertEqual(json.dumps(machine("Relay", "mode")), json.dumps(machine("Relay", "mode", safety_net="off")))
 
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_LABEL_DOUBT": "any"})      # Run 30: pinned to the label rule of before; counterpart in test_small_fixes.py (TheFactsUnderTheNarrowRule)
     def test_a_followed_call_given_a_run_time_value_is_free_too(self):
         self.assertEqual(json.dumps(machine("Feed", "mode")), json.dumps(machine("Feed", "mode", safety_net="off")))
         self.assertEqual(len(machine("Feed", "mode")["transitions"]), 9)       # push: any state to B and to C; clear: any state to A
@@ -281,6 +285,7 @@ class Switch(unittest.TestCase):
     def test_no_effect_when_only_enum_members_are_read(self):
         self.assertEqual(json.dumps(state_machines(NET, "enum", safety_net="on")), json.dumps(state_machines(NET, "enum", safety_net="off")))
 
+    @mock.patch.dict(os.environ, {"SPECTRACER_STATE_LABEL_DOUBT": "any"})      # Run 30: pinned to the label rule of before; counterpart in test_small_fixes.py (TheFactsUnderTheNarrowRule)
     def test_the_other_fixtures_read_the_same_with_the_net_on_or_off(self):
         # none of them holds an odd setter or an argument-switched path
         for name in ("flows", "shop", "values", "enums", "doubt", "nested_state", "props", "outcomes"):

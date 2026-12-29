@@ -53,6 +53,18 @@ Since Run 22 every name from which mypy gives a class link is also put to our ow
 (the class Opinion below, on symtable). Where the two disagree the link is left out and the name is listed as
 unknown; neither side is chosen. SPECTRACER_SCOPE_CHECK=off (or mypy_facts(..., scope_check="off"))
 restores the facts as they were before Run 22, where only "used before definition" was guarded.
+Since Run 30 two false alarms of that guard are gone (SPECTRACER_SCOPE_FIXES, or mypy_facts(..., scope_fixes=...);
+"on" is the default, "off" gives the guard of Run 22 exactly):
+  - "del Name" at module level is not counted as a binding of Name. It can only take the name away; it never
+    makes the name stand for another class. (A "del" inside a function or a class body is counted as before:
+    in a function it makes the name a local of that function.)
+  - In "self.Name" the guard no longer speaks against "self" for being a local name. mypy did not read "self"
+    as a class: it read it as a variable (the first parameter of an annotated method) and took Name from the
+    class the method is written in; the scope analysis agrees that the name is a parameter. This holds only
+    for the first parameter of a function written directly in a class body (not of a function inside a method,
+    whose "self" is whatever it is called with), and only when nothing in the function binds it again: where the function assigns to it, deletes it or
+    binds it in any other way, it may stand for another object by then, and the guard speaks as before. A name
+    in front that mypy read as a class, a module or an alias is judged as before.
 
 Since Run 23 a class also uses the classes it gets hold of through a call: where code in class A
 calls a function or method and mypy's type for the result is, or contains, a class B of the package,
@@ -69,6 +81,17 @@ through another class (stored on an object there, called here) is not followed.
 SPECTRACER_CALL_RESULTS=off (or mypy_facts(..., call_results="off")) restores the facts of Run 22.
 Since Run 24 "off" is the default (the unknown entries roughly doubled under "on"); SPECTRACER_CALL_RESULTS=on
 (or call_results="on") gives the links through call results described above.
+
+Since Run 30 (SPECTRACER_SUPER_CALLS, or mypy_facts(..., super_calls=...); "on" is the default, "off" gives the
+facts as before; it only matters under call_results="on"): a call super().m(...) or super(Class, self).m(...)
+whose result mypy cannot type is resolved to the method mypy says it calls. Where that is a plain method
+defined in the package (a def with no decorator, not a generator, not async) that never hands a value back
+(it has no "return" with a value other than None), the call is not listed as "call with untyped result": it
+hands back None, as __init__ does. A parent's method that does return an untyped value is still listed (the
+value could be an object of any class), and so is a call where the parent is outside the package or where
+mypy finds no such method (listed as "call on unknown type", as before). mypy's reading of which method a
+super() call reaches is the static one; another class placed between the two by multiple inheritance in a
+subclass is not seen.
 
 Since Run 27 (the "types" argument of mypy_facts, or SPECTRACER_STATE_TYPES; "on" is the default, "off" gives
 the facts of Run 26 exactly; reader.py describes the switch as a whole):
@@ -314,7 +337,7 @@ def _distinct(found: list[tuple]) -> list[tuple]:
 class _FileScopes:
     """The bindings of one file, by the scope that owns them."""
 
-    def __init__(self, text: str, tree: ast.Module, filename: str, module: str, is_package: bool) -> None:
+    def __init__(self, text: str, tree: ast.Module, filename: str, module: str, is_package: bool, fixes: bool = False) -> None:
         self.module, self.is_package = module, is_package
         self.local_ok = False               # Run 27: a function's own class, bound once, is read as that class
         self.scopes = _Scopes(text, tree, filename)
@@ -334,6 +357,8 @@ class _FileScopes:
                     self._bind(node, local, ("import", target))
             elif isinstance(node, ast.Name):
                 if isinstance(node.ctx, (ast.Store, ast.Del)) and id(node) not in valueless:      # "x: int" alone binds nothing
+                    if fixes and isinstance(node.ctx, ast.Del) and self._owner(self.scopes._chains.get(id(node), (self.top,)), node.id)[0] == "module":
+                        continue            # Run 30: "del Name" at module level takes the name away; it binds nothing
                     self._bind(node, node.id, ("assign", id(node)))
             elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
                 if node.name:
@@ -386,9 +411,14 @@ class _FileScopes:
         if kind not in ("comprehension", "global"):     # see "Limits" for "global"
             self.bound.setdefault(table.get_id(), {}).setdefault(name, []).append(binding)
 
-    def says(self, line: int, column: int, name: str, rest: list[str], fullname: str | None, known, imports) -> str | None:
+    def says(self, line: int, column: int, name: str, rest: list[str], fullname: str | None, known, imports, variable: bool = False) -> str | None:
         """What the scopes say about a name mypy read as the class fullname (None: as an alias). rest: the
-        attributes written after the name. None when there is nothing to say against mypy's reading."""
+        attributes written after the name. None when there is nothing to say against mypy's reading.
+        variable (Run 30): mypy did not read the name itself as a class; it read it as a variable and reached the
+        class through it (self.Name in a method). There is then nothing to say when the name is the first
+        parameter of a function written directly in a class body and nothing in that function binds it again; a
+        parameter that is assigned to, deleted or otherwise bound again there may stand for another object, and
+        so may the parameter of a function written inside a method: both are still spoken against."""
         node = self.names.get((line, column))
         chain = self.scopes._chains.get(id(node), ()) if node is not None and node.id == name else ()
         if not chain:
@@ -399,6 +429,11 @@ class _FileScopes:
         if kind == "global":
             table = self.top
         found = _distinct(self.bound.get(table.get_id(), {}).get(name, []))
+        if variable and kind == "function" and not found and table.lookup(name).is_parameter():
+            depth = next((i for i, scope in enumerate(chain) if not isinstance(scope, frozenset) and scope.get_id() == table.get_id()), 0)
+            above = chain[depth - 1] if depth else None
+            if above is not None and not isinstance(above, frozenset) and above.get_type() == "class" and tuple(table.get_parameters())[:1] == (name,):
+                return None                 # the first parameter of a method written directly in a class body
         if kind == "function" and (not found or any(b[0] != "import" for b in found) or table.lookup(name).is_parameter()):
             if self.local_ok and len(found) == 1 and found[0][0] == "class" and not rest and not table.lookup(name).is_parameter() \
                     and fullname is not None and fullname.rpartition(".")[2] == f"{name}@{found[0][2]}":
@@ -434,8 +469,9 @@ class Opinion:
     """The scopes of every file of a package. known: the ids of its classes; imports: module -> local name ->
     dotted name (extract._imports), both used only to follow an import to a class."""
 
-    def __init__(self, imports: dict[str, dict[str, str]], local_ok: bool = False) -> None:
+    def __init__(self, imports: dict[str, dict[str, str]], local_ok: bool = False, fixes: bool = False) -> None:
         self.local_ok = local_ok
+        self.fixes = fixes                  # Run 30: see the module notes
         self.modules: dict[str, _FileScopes | None] = {}
         self.known: set[str] = set()
         self.imports = imports
@@ -443,14 +479,14 @@ class Opinion:
 
     def read(self, module: str, text: str, tree: ast.Module, filename: str, is_package: bool) -> None:
         try:
-            self.modules[module] = _FileScopes(text, tree, filename, module, is_package)
+            self.modules[module] = _FileScopes(text, tree, filename, module, is_package, self.fixes)
             self.modules[module].local_ok = self.local_ok
         except (SyntaxError, RuntimeError, ValueError):     # symtable refuses the file, or a scope is not found
             self.modules[module] = None
 
-    def name(self, module: str, line: int, column: int, name: str, rest: list[str], fullname: str | None) -> str | None:
+    def name(self, module: str, line: int, column: int, name: str, rest: list[str], fullname: str | None, variable: bool = False) -> str | None:
         found = self.modules.get(module)
-        return UNREAD if found is None else found.says(line, column, name, rest, fullname, self.known, self.imports)
+        return UNREAD if found is None else found.says(line, column, name, rest, fullname, self.known, self.imports, variable)
 
     def annotation(self, module: str, written: list[str], found: list[str]) -> dict[str, str]:
         """written: the dotted names of an annotation; found: the classes mypy made of it. Returns the classes
@@ -498,6 +534,8 @@ class _Facts:
         self.refused: set[tuple[str, str]] = set()      # (class, class it was not allowed to link to by a name): no result link either
         self.results_not_listed = 0             # calls with an untyped result of things defined outside the package
         self.types = False                      # the Run 27 route
+        self.fixes = False                      # Run 30: the two false alarms of the scope check are gone
+        self.supers = False                     # Run 30: super().m() is resolved to the parent's method
         self.local_ids: dict[str, str] = {}     # mypy's name for a class written inside a function -> the id it is listed under
         self.twice: set[str] = set()            # classes written twice inside one function
         self.writes: dict[str, dict] = {}       # "file:line:column:name" of an attribute write -> the classes its receiver can be
@@ -547,6 +585,39 @@ def _walker(m: _Mypy):
             self.found.append(typ.name)
             super().visit_unbound_type(typ)
 
+    class Returns(m.traverser.TraverserVisitor):
+        """Run 30. Whether a function's body holds a "return" with a value other than None, a "yield" or an
+        "await" (not looking into the functions, lambdas and classes written inside it)."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.value = False
+
+        def visit_return_stmt(self, o) -> None:
+            if o.expr is not None and not (isinstance(o.expr, n.NameExpr) and o.expr.name == "None"):
+                self.value = True
+
+        def visit_yield_expr(self, o) -> None:
+            self.value = True
+
+        def visit_yield_from_expr(self, o) -> None:
+            self.value = True
+
+        def visit_await_expr(self, o) -> None:
+            self.value = True
+
+        def visit_func_def(self, o) -> None:
+            pass
+
+        def visit_lambda_expr(self, o) -> None:
+            pass
+
+        def visit_class_def(self, o) -> None:
+            pass
+
+        def visit_decorator(self, o) -> None:
+            pass
+
     class Walk(m.traverser.TraverserVisitor):
         """One file. stack: the listed classes whose body the walk is in; a link found there counts
         for each of them (code of a nested class also belongs to the classes around it)."""
@@ -589,7 +660,9 @@ def _walker(m: _Mypy):
                 o = o.expr
             if self.facts.opinion is None or not isinstance(o, n.NameExpr):
                 return None
-            return self.facts.opinion.name(self.module, o.line, o.column, o.name, rest, fullname)
+            # Run 30: in self.Name mypy too reads "self" as a variable, and reaches the class through the method's first parameter
+            variable = self.facts.fixes and bool(rest) and isinstance(o.node, n.Var) and not o.node.is_suppressed_import
+            return self.facts.opinion.name(self.module, o.line, o.column, o.name, rest, fullname, variable)
 
         def doubt(self, why: str, text: str, line: int, via: str | None = "reference", hide: dict | None = None) -> None:
             for cid in self.stack:
@@ -879,6 +952,8 @@ def _walker(m: _Mypy):
                 if self.facts.types and isinstance(o.callee, (n.MemberExpr, n.SuperExpr)) and o.callee.name == "__init__":
                     return                      # Run 27: __init__ hands back None, whatever its annotations say
                 if self.untyped(o) is None:     # otherwise the call is already listed, as a call on an unknown type
+                    if self.facts.supers and isinstance(o.callee, n.SuperExpr) and self.hands_nothing_back(o):
+                        return                  # Run 30: resolved to the parent's method, which returns no value
                     if self.own(o, proper):
                         self.doubt("call with untyped result", _text(m, o.callee), o.line, hide={"hide": "result"})
                     else:
@@ -888,6 +963,21 @@ def _walker(m: _Mypy):
             _class_names(m, typ, self.facts.outside, found, [], set())
             for name in found:
                 self.link(name, "result", o.line, _text(m, o))
+
+        def hands_nothing_back(self, o) -> bool:
+            """Run 30. True when mypy resolves the call to a plain method defined in the package (a def with no
+            decorator, not a generator, not async) whose body has no "return" with a value other than None."""
+            callee = self.types.get(o.callee)
+            callee = t.get_proper_type(callee) if callee is not None else None
+            defined = callee.definition if isinstance(callee, t.CallableType) else None
+            if not isinstance(defined, n.FuncDef) or defined.info is None or isinstance(defined.info, n.FakeInfo) \
+                    or not self.facts.inside(defined.fullname) or defined.is_decorated or defined.is_overload \
+                    or defined.is_generator or defined.is_coroutine or defined.is_async_generator or defined.is_awaitable_coroutine \
+                    or defined.body is None:
+                return False
+            look = Returns()
+            defined.body.accept(look)
+            return not look.value
 
         def own(self, o, result) -> bool:
             """True when what a call calls is defined in the analysed package, as far as mypy says."""
@@ -1108,7 +1198,7 @@ def _build(m: _Mypy, sources: dict[str, Path]):
 _SEEN: dict[tuple, str] = {}                    # facts already read in this process, by the exact content of the files
 
 
-def receivers(root: str | Path, scope_check: str | None = None, call_results: str | None = None) -> dict:
+def receivers(root: str | Path, scope_check: str | None = None, call_results: str | None = None, scope_fixes: str | None = None) -> dict:
     """Run 27, for the state side. mypy's reading of the object of every attribute write "x.name = ..." of a package:
       "writes"   "file:line:column:name" (the position of x, the attribute's name) -> {"classes": the classes x can
                  be, None apart; "above": those classes and all their ancestors}. A write is listed only when mypy
@@ -1119,10 +1209,11 @@ def receivers(root: str | Path, scope_check: str | None = None, call_results: st
                  Run 22) spoke against mypy's reading of a name, anywhere in the package
     Unproved: these are mypy's types, read from mypy's own binding of names. It is the same analysis, read once
     and kept, that mypy_facts() returns the class links of; the Run 27 switch is on in it."""
-    return json.loads(_analysed(root, scope_check, call_results, "on")[1])
+    return json.loads(_analysed(root, scope_check, call_results, "on", scope_fixes)[1])
 
 
-def mypy_facts(root: str | Path, scope_check: str | None = None, call_results: str | None = None, types: str | None = None) -> dict:
+def mypy_facts(root: str | Path, scope_check: str | None = None, call_results: str | None = None, types: str | None = None,
+               scope_fixes: str | None = None, super_calls: str | None = None) -> dict:
     """The facts for a package. Reading the same files again in one process returns the same facts
     without running mypy again; any change to any file's content runs it again.
 
@@ -1133,11 +1224,16 @@ def mypy_facts(root: str | Path, scope_check: str | None = None, call_results: s
     type for the result names B, and lists calls of the package's own functions whose result has no type; "off"
     leaves the facts as they were after Run 22. The environment variable SPECTRACER_CALL_RESULTS sets the default.
     types: the switch of Run 27 (see the module notes); "off" leaves the facts as they were after Run 26. The
-    environment variable SPECTRACER_STATE_TYPES sets the default, "on"."""
-    return json.loads(_analysed(root, scope_check, call_results, types)[0])
+    environment variable SPECTRACER_STATE_TYPES sets the default, "on".
+    scope_fixes (Run 30): "on" (the default): a module-level "del Name" is no binding, and "self.Name" is not judged by
+    "self" (see the module notes); "off": the scope check exactly as in Run 22. SPECTRACER_SCOPE_FIXES sets the default.
+    super_calls (Run 30): "on" (the default): under call_results="on" a super().m() call that mypy resolves to a method
+    of the package which returns no value is not listed; "off": as before. SPECTRACER_SUPER_CALLS sets the default."""
+    return json.loads(_analysed(root, scope_check, call_results, types, scope_fixes, super_calls)[0])
 
 
-def _analysed(root: str | Path, scope_check: str | None, call_results: str | None, types: str | None) -> tuple[str, str]:
+def _analysed(root: str | Path, scope_check: str | None, call_results: str | None, types: str | None,
+              scope_fixes: str | None = None, super_calls: str | None = None) -> tuple[str, str]:
     """The facts and the receivers of a package, each as JSON text; read once for the same files and switches."""
     scope_check = scope_check or os.environ.get("SPECTRACER_SCOPE_CHECK", "on")
     if scope_check not in ("on", "off"):
@@ -1146,23 +1242,28 @@ def _analysed(root: str | Path, scope_check: str | None, call_results: str | Non
     if call_results not in ("on", "off"):
         raise ValueError(f"call_results must be 'on' or 'off', not {call_results!r}")
     types = reader.types_mode(types)
+    scope_fixes = reader.switch(scope_fixes, "SPECTRACER_SCOPE_FIXES", "scope_fixes")
+    super_calls = reader.switch(super_calls, "SPECTRACER_SUPER_CALLS", "super_calls")
     m = _Mypy()
     root = Path(root).resolve()
-    key = (str(root), m.version, scope_check, call_results, types) + tuple((str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(root.rglob("*.py")))
+    key = (str(root), m.version, scope_check, call_results, types, scope_fixes, super_calls) + tuple((str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(root.rglob("*.py")))
     if key not in _SEEN:
         while len(_SEEN) >= 8:                  # a few packages are kept, the oldest dropped first
             del _SEEN[next(iter(_SEEN))]
-        facts, extras = _read(m, root, scope_check == "on", call_results == "on", types == "on")
+        facts, extras = _read(m, root, scope_check == "on", call_results == "on", types == "on", scope_fixes == "on", super_calls == "on")
         _SEEN[key] = (json.dumps(facts), json.dumps(extras))
     return _SEEN[key]
 
 
-def _read(m: _Mypy, root: Path, scope_check: bool = False, call_results: bool = False, types: bool = False) -> tuple[dict, dict]:
+def _read(m: _Mypy, root: Path, scope_check: bool = False, call_results: bool = False, types: bool = False,
+          fixes: bool = False, supers: bool = False) -> tuple[dict, dict]:
     facts = _Facts(root.name)
     facts.results = call_results
     facts.types = types
+    facts.fixes = fixes
+    facts.supers = supers
     if scope_check:
-        facts.opinion = Opinion(facts.imports, types)
+        facts.opinion = Opinion(facts.imports, types, fixes)
     sources: dict[str, Path] = {}
     rels: dict[str, str] = {}
     by_syntax: dict[str, dict] = {}             # the classes the extractor's rule lists, read from the syntax tree

@@ -230,6 +230,38 @@ the one switch of the whole Run 27 route (see reader.py, extract.py and mypy_fac
       Setting an entry aside can never confirm anything: it only stops an unrelated write from making this
       machine's missing arrows "cannot confirm".
   The switch has no effect when the values switch is "enum".
+
+Run 30: what an outside write or a subclass write is known to write (the label_doubt argument of
+state_machines, or the environment variable SPECTRACER_STATE_LABEL_DOUBT):
+  "any"     exactly as before Run 30: such an entry says nothing about the value written.
+  "narrow"  (the default) two things are added, for a field whose values are members of an Enum, and only
+            with the safety net (Run 25) on. Nothing else in a machine changes, and no transition is added
+            or taken away; check.py uses the two to decide which method labels such a write could be
+            behind, and gives the exact rule.
+    - An "unknown" entry of kind "subclass-write" or "outside-write" gets a key "writes": the state the
+      statement leaves the field in. It is given only when all of this holds; otherwise the key is left
+      out and the entry is read as before (it could write any state):
+        the statement is a plain assignment and the field is a whole target of it (x.f = V, a.f = b.f = V;
+        not "x.f += ...", not "del x.f", not one part of an unpacking);
+        V is written as Enum.MEMBER (or a second name of that member), of this machine's Enum, or as one plain
+        name that some module of the package binds exactly once, at module level, to such a member
+        (OPEN = State.OPEN; the constants the "named" values switch reads), in this file or imported into it;
+        and the first name of V is bound exactly once in the whole file where the write is (one import, one
+        class statement or that one assignment; no parameter, local variable or other binding of that name
+        anywhere in the file, and no star import);
+        the name written to is not one a write to which may pass through a setter: not a property name
+        whose setter is more than a plain store, and no "setter-not-read", "setattr-override" or
+        "property-not-linked" entry stands against the field;
+        no class of the package that descends from the machine's class, and no class written inside a
+        function, binds one of the field's names in its body (it could be a property there).
+    - The machine gets "own_writes": for each method of the class that the analysis reads, the states its
+      code may leave the field in, read off the statements alone (no path is followed): {"states": [...],
+      "any": true or false}. A method's code is its own body with the bodies of the methods of the class it
+      reaches by calls on self. "any" is true when one of them holds a write of the field whose value is
+      not read as a state, a write through a name that may pass through a setter, a setattr on self that
+      could name the field, a call self.name(...) of something that is not a method of this class body (an
+      inherited method, whose body is not read here), or a call through super().
+  The switch has no effect when the values switch is "enum" or the safety net is off.
 """
 from __future__ import annotations
 
@@ -546,6 +578,79 @@ def _net_mode(safety_net: str | None) -> str:
     return chosen
 
 
+def _doubt_mode(label_doubt: str | None) -> str:
+    chosen = label_doubt if label_doubt is not None else (os.environ.get("SPECTRACER_STATE_LABEL_DOUBT") or "narrow")
+    if chosen not in ("narrow", "any"):
+        raise ValueError(f"label_doubt must be 'narrow' or 'any', not {chosen!r}")
+    return chosen
+
+
+def _is_super_call(call: ast.Call) -> bool:
+    inner = call.func.value if isinstance(call.func, ast.Attribute) else None
+    return isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name) and inner.func.id == "super"
+
+
+def _own_writes(methods: dict[str, ast.FunctionDef], field: str, names: frozenset, guarded: frozenset, state_of, states: list[str]) -> dict:
+    """Run 30 (see the module notes): method -> {"states": the states its code may leave the field in, "any": True
+    when its code may leave it in a state that cannot be read off the statements}. A method's code is its own body
+    and the bodies of the methods of the class it reaches by calls on self."""
+    direct: dict[str, tuple[set, bool]] = {}
+    calls: dict[str, set[str]] = {}
+    for name, func in methods.items():
+        found, anything = set(), False
+        for target, value, _ in _stores(func):
+            attr = _self_attr(target)
+            if attr in names:
+                state = state_of(value) if value is not None and attr not in guarded else None
+                if state is None:
+                    anything = True
+                else:
+                    found.add(state)
+        calls[name] = set()
+        for sub in ast.walk(func):
+            if not isinstance(sub, ast.Call):
+                continue
+            called = _self_attr(sub.func)
+            if called in methods:
+                calls[name].add(called)
+            elif called is not None or _is_super_call(sub) or _setattr_on_self(sub, field, names):
+                anything = True             # code that is not read here, or a write whose target or value is not read
+        direct[name] = (found, anything)
+    out = {}
+    for name in methods:
+        reached, todo = [], [name]
+        while todo:
+            current = todo.pop()
+            if current not in reached:
+                reached.append(current)
+                todo += sorted(calls[current])
+        found = set().union(*[direct[r][0] for r in reached])
+        out[name] = {"states": [s for s in states if s in found], "any": any(direct[r][1] for r in reached)}
+    return out
+
+
+def _bound_times(tree: ast.AST, name: str) -> int:
+    """Run 30. How many places in a whole file bind the name, in any scope: assignments, deletions, parameters,
+    imports, defs, classes, handlers, patterns, and global or nonlocal statements."""
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            count += node.id == name
+        elif isinstance(node, ast.arg):
+            count += node.arg == name
+        elif isinstance(node, (*_FUNC, ast.ClassDef)):
+            count += node.name == name
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            count += sum((alias.asname or alias.name.split(".")[0]) == name or alias.name == "*" for alias in node.names)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            count += node.name == name
+        elif isinstance(node, ast.MatchMapping):
+            count += node.rest == name
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            count += name in node.names
+    return count
+
+
 def _sure(state: str) -> str:
     """The name of a state, without the mark of doubt (Run 25)."""
     return state[:-len(_DOUBT)] if state.endswith(_DOUBT) else state
@@ -813,7 +918,8 @@ def _related(cid: str, receiver: dict, lines: dict[str, list[str]]) -> bool:
 
 
 def state_machines(root: str | Path, values: str | None = None, enums: str | None = None,
-                   properties: str | None = None, safety_net: str | None = None, types: str | None = None) -> list[dict]:
+                   properties: str | None = None, safety_net: str | None = None, types: str | None = None,
+                   label_doubt: str | None = None) -> list[dict]:
     """values: "enum" for Enum members only (the behaviour before Run 18), "named" to accept
     constants, string literals and aliases of Enum members as well. None: read
     SPECTRACER_STATE_VALUES, and use "named" when it is not set.
@@ -831,10 +937,15 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
     types: "on" to read the state side by the Run 27 route (the guarded reader, classes under an if or try,
     aliases of Enum members, getattr with a constant name, and mypy's types for the receiver of an outside
     write; see the module notes), where the pinned mypy can be used; "off" for the reading before Run 27.
-    None: read SPECTRACER_STATE_TYPES, and use "on" when it is not set. Ignored when values is "enum"."""
+    None: read SPECTRACER_STATE_TYPES, and use "on" when it is not set. Ignored when values is "enum".
+    label_doubt: "narrow" to say, where it can be read, which state an outside write or a subclass write leaves
+    the field in, and which states each method's own code may write (Run 30, see the module notes); "any" for
+    the reading before Run 30. None: read SPECTRACER_STATE_LABEL_DOUBT, and use "narrow" when it is not set.
+    Ignored when values is "enum" or the safety net is off."""
     wide = _value_mode(values) == "named"
     typed = wide and _types_on(types)
     net_on = _net_mode(safety_net) == "on" and wide
+    narrow = _doubt_mode(label_doubt) == "narrow" and net_on
     full_enums = _enum_mode(enums) == "full" and wide
     property_mode = _property_mode(properties) if wide else "off"
     facts, files, skipped = _load(root, typed)
@@ -1080,6 +1191,7 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
         return asked[0]
 
     where = {other_id: (g, other) for g, other_id, other in _classes(files)} if net_on else {}      # Run 25
+    bound_in: dict[tuple[str, str], int] = {}    # Run 30: (module, name) -> how many places in that file bind the name
     module_bound: dict[str, dict[str, int]] = {}
     for f, cid, node in _classes(files):
         if cid in enum_ids:
@@ -1272,6 +1384,8 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
             found.append((shown, _analyse(f, cid, node, own_methods, shown, enum_id, members[enum_id], state_of,
                                           default[1] if default and default[0] == enum_id else None, wide, names, guarded,
                                           unread(names or {field}))))
+            if narrow:                           # Run 30: the states each method's own code may write
+                found[-1][1]["own_writes"] = _own_writes(own_methods, shown, names or frozenset({field}), guarded, state_of, members[enum_id])
             if enum_id in alias_of:              # Run 27: the names that are a second name for one of the states
                 found[-1][1]["aliases"] = dict(alias_of[enum_id])
             if enum_id in doubt_at:              # members that could not be read: said, not guessed
@@ -1304,15 +1418,39 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
 
         for field, machine in sorted(found, key=lambda pair: str(pair[0])):
             names = {field, field.other} if isinstance(field, _Field) else {field}
+            readable = frozenset()               # Run 30: the names a write to which simply stores the value, as far as the tool reads
+            if narrow and "own_writes" in machine and not unread(names) and not any(u["kind"] == "property-not-linked" for u in machine["unknown"]) \
+                    and not any(n in class_bound.get(other_id, {}) for _, other_id, _ in _classes(files) if descends(other_id, cid) for n in names) \
+                    and not any(n in _scope_bindings(other.body) for g in files for _, other in g["local"] for n in names):
+                prop = machine.get("property")
+                readable = frozenset(names) - (frozenset() if prop is None or prop["setter"] in ("plain", "quiet") else frozenset({prop["property"]}))
+
+            def written(entry: dict, g, target: ast.Attribute, value: ast.expr | None, stmt: ast.stmt, machine=machine, readable=readable) -> dict:
+                """Run 30. The entry, with the state the write leaves the field in where that can be read (the module notes)."""
+                dotted = _dotted(value) if value is not None and isinstance(stmt, ast.Assign) and target.attr in readable else None
+                hit = enum_member(value, g) if dotted else None
+                if dotted and not hit and "." not in dotted:      # a module-level name for a member: OPEN = State.OPEN
+                    for full in [f"{g['module']}.{dotted}"] + ([g["imports"][dotted]] if dotted in g["imports"] else []):
+                        const = _follow(full, consts, all_imports)
+                        if consts.get(const, ("",))[0] == "enum":
+                            hit = consts[const][1:]
+                            break
+                if hit and hit[0] == machine["enum"] and hit[1] in machine["states"]:
+                    counted = bound_in.setdefault((g["module"], dotted.partition(".")[0]), _bound_times(g["tree"], dotted.partition(".")[0]))
+                    if counted == 1:
+                        entry["writes"] = hit[1]
+                return entry
+
             # writes to this field name from outside the class, or from a subclass
             for g, other_id, other in _classes(files):
                 if other_id != cid and not descends(other_id, cid):
                     continue
                 if other_id == cid:
                     continue
-                for target, _, stmt in _stores(other):
+                for target, value, stmt in _stores(other):
                     if _self_attr(target) in names:
-                        machine["unknown"].append({"kind": "subclass-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno})
+                        machine["unknown"].append(written({"kind": "subclass-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno},
+                                                          g, target, value, stmt))
             for g in files if typed else []:     # Run 27: a class written inside a function that is, or may be, a subclass
                 for other_id, other in g["local"]:
                     if descends(other_id, cid) or other_id in unresolved_bases:
@@ -1321,9 +1459,10 @@ def state_machines(root: str | Path, values: str | None = None, enums: str | Non
                             if _self_attr(target) in names and entry not in machine["unknown"]:
                                 machine["unknown"].append(entry)
             for g in files:
-                for target, _, stmt in _stores(g["tree"]):
+                for target, value, stmt in _stores(g["tree"]):
                     if target.attr in names and _self_attr(target) is None:
-                        entry = {"kind": "outside-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno}
+                        entry = written({"kind": "outside-write", "method": None, "text": ast.unparse(stmt), "file": g["rel"], "line": stmt.lineno},
+                                        g, target, value, stmt)
                         if typed:                # Run 27: what mypy says the receiver is
                             receiver = receivers()["writes"].get(f"{g['rel']}:{target.lineno}:{target.col_offset}:{target.attr}")
                             involved = set(receiver["classes"]) | {cid} if receiver else set()

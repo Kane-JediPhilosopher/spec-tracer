@@ -1,0 +1,10 @@
+---
+title: Job.phase
+---
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> RUNNING : start
+    RUNNING --> PAUSED : pause
+    RUNNING --> FAILED : pause
+    RUNNING --> IDLE : settle
+    RUNNING --> DONE : pause

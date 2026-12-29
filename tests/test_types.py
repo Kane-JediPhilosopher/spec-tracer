@@ -317,7 +317,7 @@ class SetterAndSuper(unittest.TestCase):
 
     def test_init_through_super_under_call_results(self):
         line = at("links.py", "super")
-        off = mypy_facts(TYPED, call_results="on", types="off")
+        off = mypy_facts(TYPED, call_results="on", types="off", super_calls="off")      # Run 30: pinned to super calls as before; counterpart in test_small_fixes.py (SuperCalls)
         on = mypy_facts(TYPED, call_results="on")
         self.assertEqual([u for u in unknown(off, L + "Car") if u[2] == line], [("uses", "super().__init__", line, "call with untyped result")])
         self.assertEqual([u for u in unknown(on, L + "Car") if u[2] == line], [])

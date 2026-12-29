@@ -57,14 +57,22 @@ def _direct(annotation: ast.expr | None) -> ast.expr | None:
     return annotation if isinstance(annotation, (ast.Name, ast.Attribute)) else None
 
 
-def extract_modules(root: str | Path, class_facts: dict | None = None, types: str | None = None) -> dict:
+def extract_modules(root: str | Path, class_facts: dict | None = None, types: str | None = None, super_calls: str | None = None) -> dict:
     """class_facts: the result of extract(root), when the caller already has it.
     types (Run 27, see reader.py): "on" (the default) reads through the guarded reader, so that a file that
     cannot be read is left out and listed under "skipped_files" (the key is there only then); reads
     getattr(x, "name") as x.name; and also reads the methods of classes written under an if or try and
     inside functions, each under its class (the call sites of a class inside a function are counted once,
-    with the function around it, as before). "off": exactly as before Run 27."""
+    with the function around it, as before). "off": exactly as before Run 27.
+    super_calls (Run 30; SPECTRACER_SUPER_CALLS sets the default): "on" (the default): in super(Class, self).m(...)
+    the method is looked for above Class, not above the class the call is written in, when Class is one of that
+    class's ancestors in the package (named by its plain name, which exactly one class of that line carries). Any
+    other first argument is read as the class itself, as before. "off": every super call is looked up above the
+    class it is written in, as before Run 30. A call super().m(...) is resolved, under either setting, to the first
+    class above that defines m in the package; when none does it is "external" if the class itself has a base
+    outside the package and listed as unresolved otherwise."""
     root = Path(root).resolve()
+    supers = reader.switch(super_calls, "SPECTRACER_SUPER_CALLS", "super_calls") == "on"
     wide = reader.types_mode(types) == "on"
     class_facts = class_facts or extract(root, "on" if wide else "off")
     class_ids = {c["id"] for c in class_facts["classes"]}
@@ -228,6 +236,18 @@ def extract_modules(root: str | Path, class_facts: dict | None = None, types: st
         def classify(func: ast.expr, cid: str | None, local: dict[str, str]) -> tuple[str, str]:
             text = ast.unparse(func)
             if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Call) and isinstance(func.value.func, ast.Name) and func.value.func.id == "super" and cid:
+                start = cid
+                first = func.value.args[0] if supers and len(func.value.args) == 2 and not func.value.keywords else None
+                if isinstance(first, ast.Name) and first.id != cid.rpartition(".")[2]:      # Run 30: super(Ancestor, self)
+                    named = [c for c in lineage(cid)[1:] if c.rpartition(".")[2] == first.id]
+                    if len(named) == 1:
+                        start = named[0]
+                if start != cid:
+                    for base in bases.get(start, []):
+                        found = find_method(base, func.attr)
+                        if found:
+                            return "internal", found
+                    return ("external" if start in has_outside_base or cid in has_outside_base else "unresolved"), text
                 for base in bases.get(cid, []):
                     found = find_method(base, func.attr)
                     if found:
