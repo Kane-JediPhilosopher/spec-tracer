@@ -1,0 +1,257 @@
+"""Draw, check, send the findings back; at most ROUNDS times.
+
+A "drawer" is anything that turns a prompt into a reply: a function, or a command that reads the prompt on
+standard input and writes its reply on standard output (command_drawer). This module names no provider and
+makes no network call. Whatever the drawer command is, the prompt goes to it: with context="inline" that
+prompt holds the source of the package, so the choice of command is also the choice of where the code goes.
+
+What the first prompt holds: the task, the notation rules, and the source (or only the folder and the list
+of files). It holds none of the facts Spec Tracer reads from the code: the drawer has to read the code itself.
+Later prompts add the previous diagram and the findings of the check, which is the point of the loop.
+Every prompt is complete in itself, so a drawer with no memory works.
+
+Rules of the loop:
+- A reply that is not a diagram the core accepts is sent back with the reason and counts as a round.
+- A reply of another kind of diagram than the one asked for is refused the same way.
+- No pass by deletion: a class, module or state that exists in the code and was drawn in an earlier round
+  must stay drawn. A round that conforms without it is not accepted.
+- The written diagram is labelled "conforms" only if the core's check of that exact labelled text conforms.
+"""
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+from pathlib import Path
+from typing import Callable
+
+from spectracer.check import check
+
+Drawer = Callable[[str], str]
+ROUNDS = 5                      # the cap accepted on 2026-12-21
+INLINE_LIMIT = 200_000          # characters of source that go into one prompt; above it, use context="path"
+_HEADERS = ("classDiagram", "flowchart", "graph", "stateDiagram", "---", "@startuml")
+_KIND_OF = {"classes": "class", "modules": "module"}
+
+NOTATION = {
+    "class": """classDiagram
+    class Name                          one line for every class
+    class Node["pkg.mod.Outer.Node"]    the same, naming the class in full when two classes share a short name
+    Parent <|-- Child                   Child inherits from Parent
+    A ..> B                             class A uses class B: A names B in an annotation or anywhere in its body""",
+    "module": """flowchart LR
+    check                               one line for every module, named by the last part of its dotted name
+    core["pkg.sub.core"]                the same, naming the module in full
+    check --> core                      module check imports module core""",
+    "state": """---
+title: Class.field
+---
+stateDiagram-v2
+    [*] --> NEW                         the state an object starts in
+    NEW --> PAID : pay                  a change of state; the one-word label is the method that makes it
+    NEW                                 a state on its own""",
+}
+TASK = {
+    "class": "Draw a class diagram of the package: every class defined in it, every inheritance link between "
+             "those classes, and a 'uses' arrow wherever one of them uses another.",
+    "module": "Draw a module diagram of the package: every module (each .py file) and an arrow wherever one "
+              "module of the package imports another.",
+    "state": "Draw a state diagram of the field {subject}: every state it can hold, the state an object starts "
+             "in, and every change of state a method can make. The title must be exactly {subject}.",
+}
+
+
+class DrawerFailed(RuntimeError):
+    """The drawer gave no usable reply (the command failed, printed nothing, or ran out of time)."""
+
+
+def command_drawer(command: str, timeout: float = 600) -> Drawer:
+    """A drawer that runs a command: the prompt on its standard input, its reply on its standard output.
+    The command is split like a shell would split it but is run without a shell."""
+    argv = shlex.split(command)
+    if not argv:
+        raise ValueError("The drawer command is empty.")
+
+    def draw(prompt: str) -> str:
+        try:
+            done = subprocess.run(argv, input=prompt, text=True, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise DrawerFailed(f"the drawer command gave no reply within {timeout:g} seconds") from None
+        except OSError as error:
+            raise DrawerFailed(f"the drawer command could not be started: {error}") from None
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout or "").strip().splitlines()[-3:]
+            raise DrawerFailed(f"the drawer command ended with code {done.returncode}: {' | '.join(said)}")
+        if not done.stdout.strip():
+            raise DrawerFailed("the drawer command printed nothing")
+        return done.stdout
+
+    return draw
+
+
+def _kind(kind: str) -> str:
+    """'classes' or 'modules', or a state subject written Class.field."""
+    if kind in _KIND_OF:
+        return _KIND_OF[kind]
+    if re.fullmatch(r"[A-Za-z_][\w.]*\.[A-Za-z_]\w*", kind):
+        return "state"
+    raise ValueError(f"kind must be 'classes', 'modules' or a field written Class.field, not {kind!r}")
+
+
+def _files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def draft_prompt(package_dir: str | Path, kind: str, context: str = "inline") -> str:
+    """The first prompt. context="inline" puts the source in the prompt; "path" gives only the folder and
+    the list of files, for a drawer that can read files itself."""
+    root = Path(package_dir).resolve()
+    if not root.is_dir():
+        raise ValueError(f"{root} is not a folder")
+    if context not in ("inline", "path"):
+        raise ValueError(f"context must be 'inline' or 'path', not {context!r}")
+    what = _kind(kind)
+    files = _files(root)
+    parts = [
+        "You are drawing a diagram of a Python package. A tool will check your diagram against the code, "
+        "arrow by arrow, so draw only what the code shows and leave nothing out between the things you draw.",
+        "Task: " + TASK[what].format(subject=kind),
+        "Notation: Mermaid, and only these forms (anything else is refused). The text on the right of each "
+        "line is an explanation, not part of the notation. '%%' starts a comment.\n" + NOTATION[what],
+        "Reply with the whole diagram and nothing else, in one ```mermaid block.",
+        f"The package is '{root.name}'. Its files:\n" + "\n".join(f"  {p.relative_to(root.parent).as_posix()}" for p in files),
+    ]
+    if context == "path":
+        parts.append(f"Read the files yourself. The folder is: {root}")
+    else:
+        source = [f"=== {p.relative_to(root.parent).as_posix()} ===\n{p.read_text(encoding='utf-8', errors='replace')}" for p in files]
+        size = sum(len(s) for s in source)
+        if size > INLINE_LIMIT:
+            raise ValueError(f"The source is {size} characters, above the limit of {INLINE_LIMIT} for one prompt. "
+                             'Use context="path" (--context path) with a drawer that can read files.')
+        parts.append("The source:\n\n" + "\n\n".join(source))
+    return "\n\n".join(parts) + "\n"
+
+
+def extract_diagram(reply: str) -> str:
+    """The diagram inside a reply: the first fenced block that starts like a diagram, else the whole reply."""
+    for block in re.findall(r"```[A-Za-z]*[ \t]*\n(.*?)```", reply, flags=re.S):
+        if block.strip().startswith(_HEADERS):
+            return block.strip("\n") + "\n"
+    return reply.strip("\n") + "\n"
+
+
+def _lines(value, prefix: str = "") -> list[str]:
+    """Any list or dict of findings as plain lines."""
+    out: list[str] = []
+    if isinstance(value, dict):
+        if "edge" in value:
+            edge = value["edge"]
+            line = f"{edge[0]} -> {edge[1]}" + (f" (by {edge[2]})" if len(edge) > 2 and edge[2] else "")
+            return [prefix + line + (f"   [{value['at']}]" if value.get("at") else "")]
+        for key, item in value.items():
+            out += _lines(item, prefix or f"{key}: ")
+    elif isinstance(value, (list, tuple)):
+        if value and prefix and 2 <= len(value) <= 3 and all(isinstance(v, str) for v in value):
+            return [prefix + " -> ".join(value)]
+        for item in value:
+            out += _lines(item, prefix)
+    elif value not in (None, ""):
+        out.append(prefix + str(value))
+    return out
+
+
+def findings(result: dict, dropped: list[str]) -> str:
+    """The result of one check as plain text for the drawer."""
+    said = []
+    wrong = _lines(result.get("hallucinations"))
+    missing = _lines(result.get("omissions"))
+    doubt = _lines(result.get("cannot_confirm"))
+    if wrong:
+        said.append("In your diagram but not in the code (remove or correct each):\n" + "\n".join("  - " + w for w in wrong))
+    if missing:
+        said.append("In the code, between things you drew, but missing from your diagram (add each; the place in "
+                    "the code is in brackets):\n" + "\n".join("  - " + m for m in missing))
+    if dropped:
+        said.append("You drew these before and they exist in the code, so they must stay in the diagram (put them "
+                    "back, with their links):\n" + "\n".join("  - " + d for d in dropped))
+    if doubt:
+        said.append("The tool could not confirm these, because it could not read everything at that place. They do "
+                    "not fail the check; keep each only if the code shows it:\n" + "\n".join("  - " + d for d in doubt))
+    return "\n\n".join(said)
+
+
+def _next_prompt(first: str, diagram: str, told: str, round_no: int, rounds: int) -> str:
+    return (f"{first}\nThis is round {round_no} of {rounds}. Your previous diagram was:\n\n```mermaid\n{diagram}```\n\n"
+            f"The tool checked it and it was not accepted.\n\n{told}\n\n"
+            "Reply with the whole corrected diagram and nothing else, in one ```mermaid block.\n")
+
+
+def labelled(diagram: str, note: str) -> str:
+    """The diagram with a comment line after its heading line."""
+    lines = diagram.rstrip("\n").split("\n")
+    for i, line in enumerate(lines):
+        if line.strip().startswith(("classDiagram", "flowchart", "graph", "stateDiagram")):
+            return "\n".join(lines[: i + 1] + [f"    %% {note}"] + lines[i + 1:]) + "\n"
+    return diagram.rstrip("\n") + f"\n%% {note}\n"
+
+
+def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS, context: str = "inline") -> dict:
+    """The loop. Returns: conforms, stopped ("conforms", "cap" or "drawer failed"), rounds, cap, kind,
+    diagram (the last text, labelled), result (the core's last check, or None), history (one entry per round),
+    and reason when the drawer failed."""
+    if rounds < 1:
+        raise ValueError("rounds must be at least 1")
+    what = _kind(kind)
+    first = draft_prompt(package_dir, kind, context)
+    prompt, history, never_drawn, last, text = first, [], None, None, None
+    out = {"conforms": False, "stopped": "cap", "rounds": 0, "cap": rounds, "kind": kind, "diagram": None,
+           "result": None, "history": history}
+    for round_no in range(1, rounds + 1):
+        try:
+            reply = drawer(prompt)
+        except DrawerFailed as error:
+            out.update(stopped="drawer failed", reason=str(error))
+            break
+        out["rounds"] = round_no
+        text = extract_diagram(reply)
+        entry = {"round": round_no, "diagram": text}
+        history.append(entry)
+        try:
+            result = check(text, package_dir)
+            if result["kind"] != what:
+                raise ValueError(f"This is a {result['kind']} diagram; a {what} diagram was asked for.")
+            subject = result.get("subject")
+            if what == "state" and kind not in (f"{subject['class']}.{subject['field']}", f"{subject['class'].split('.')[-1]}.{subject['field']}"):
+                raise ValueError(f"This diagram is of {subject['class']}.{subject['field']}; {kind} was asked for.")
+        except ValueError as error:                     # not a diagram the core accepts: say why, count the round
+            told = f"The tool refused the text: {error}"
+            entry.update(outcome="refused", told=told)
+        else:
+            last = result
+            not_drawn = set(result["coverage"]["not_drawn"])
+            dropped = sorted(not_drawn - never_drawn) if never_drawn is not None else []
+            never_drawn = not_drawn if never_drawn is None else never_drawn & not_drawn
+            entry.update(outcome="conforms" if result["conforms"] and not dropped else "does not conform",
+                         counts=dict(result["outcomes"]), missing=len(_lines(result.get("omissions"))), dropped=dropped,
+                         drawn=result["coverage"]["drawn"], total=result["coverage"]["total"])
+            if entry["outcome"] == "conforms":
+                note = (f"Drawn by an LLM; checked by Spec Tracer: conforms to the code as it was at the check, after {round_no} "
+                        f"round{'s' if round_no > 1 else ''}. {result['coverage']['drawn']} of {result['coverage']['total']} drawn.")
+                final = labelled(text, note)
+                again = check(final, package_dir)       # the label is only true of the text it sits in
+                if again["conforms"] and again["outcomes"] == result["outcomes"]:
+                    out.update(conforms=True, stopped="conforms", diagram=final, result=again)
+                    return out
+                told = "The tool could not re-check the labelled diagram with the same result."
+                entry.update(outcome="does not conform", told=told)
+            else:
+                told = findings(result, dropped)
+                entry["told"] = told
+        prompt = _next_prompt(first, text, told, round_no + 1, rounds)
+    out["result"] = last
+    if text is not None:
+        why = (f"the drawer stopped replying in round {out['rounds'] + 1}" if out["stopped"] == "drawer failed"
+               else f"differences remained after {out['rounds']} round{'s' if out['rounds'] != 1 else ''}")
+        out["diagram"] = labelled(text, f"Drawn by an LLM. NOT conforming: Spec Tracer did not accept it ({why}). Do not rely on it.")
+    return out
