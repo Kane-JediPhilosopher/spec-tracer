@@ -12,6 +12,258 @@ Each run is one dated section with:
 
 ---
 
+## 2026-12-30 — Run 42: Nemotron nano again, with no limit of ours on its reply
+
+The user, 2026-12-30: "remove Nano's output and reasoning limits." Done in `scripts/nim_drawer.py`: the reply allowance is now the most the service accepts (1,048,576 tokens; the service refuses more, and with none given a long reply never arrived); nothing limits the reasoning (nothing ever did besides that allowance); and the reply is taken as a stream, which is what lets a long reply arrive at all (Run 41's repeat lost every long request after about 340 s of silence). The old one-piece way is kept as `NEMOTRON_STREAM=off`. Tested before this bar with a counting prompt only. The bar is Claude's, written before any diagram was seen.
+
+**Setup:** as Run 41: the same model, the same three cases (`itsdangerous` modules, `itsdangerous` classes, `tinydb` classes), harness defaults, one attempt each, side by side; the harness allows 30 minutes for one reply.
+
+**Bar (written 2026-12-30, before results):** the bar of Run 41, word for word (each run ends in a recorded state; a conforming final diagram conforms again apart from the harness; findings per round reported; up to 10 findings per run compared with the source by hand; one repeat for a technical failure only; nothing claimed beyond these cases).
+
+**Results (2026-12-30; outputs in `.external/run42`): no diagram conformed; the model ran out of room by itself.**
+- All three runs stopped the same way after 485 to 522 s: the service ended the reply with finish reason "length" and no diagram text, although the allowance was the service's maximum. The connection held this time (the stream worked). Claude's reading, not yet measured: the model kept reasoning until its own context window was full. A measurement of how much it reasoned is being taken.
+- `itsdangerous` modules: round 1 came back and was refused by the reader (a box written as `"__init__"["itsdangerous.__init__"]`, a quoted name, which the notation given in the prompt does not have); the refusal was sent back; round 2 ended as above.
+- `itsdangerous` classes, `tinydb` classes: no diagram in round 1.
+- Bar: every run ended in a recorded state, no crash. Nothing conformed, so nothing to re-check. One finding sent back (the refusal), right by the notation in the prompt. No repeat made: the stop is the model's own behaviour at temperature 0, not a fault a repeat would cure (Claude's judgement; say so if a repeat is wanted).
+- Across Runs 41 and 42 this model has finished 4 replies out of 11 asked, all for the module diagram, and no class diagram.
+
+## 2026-12-30 — Run 41: the harness with a small model (Nemotron nano)
+
+The user supplied a key for NVIDIA's model service in a `.env` file (ignored by git, never printed) and decided: "Use nemotron-nano for the LLM tests moving forward." The service lists one nano model, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`; that one is used (Claude's reading of "nemotron-nano"). New drawer `scripts/nim_drawer.py`: sends the prompt and nothing else; the model has no tools, so only packages whose source fits in one prompt can be tried. The bar is Claude's, written before any diagram was seen (the drawer was tested with a one-word prompt only).
+
+**Setup:** the harness as it is, defaults (everything must be drawn, facts from the fact graph, at most 5 rounds, source in the prompt), temperature 0. Three runs, one attempt each: `itsdangerous` module diagram, `itsdangerous` class diagram, `tinydb` class diagram (the same three that Claude drew in Runs 39 and 40, for comparison).
+
+**Bar (written 2026-12-30, before results):**
+- Each run ends in a state the harness records: conforms within 5 rounds, or stopped with its findings listed (refused replies included). No crash, no unhandled error. A run that does not conform is a result, not a failure of the trial.
+- A final diagram the harness calls conforming conforms again with the report command, apart from the harness, everything-must-be-drawn on, and draws everything the tool reads.
+- For every round: findings by kind, and whether the next round had fewer. Reported, no pass mark.
+- Of the findings sent back (up to 10 per run, in order), each is compared with the source by hand; a wrong finding is recorded as a fault of the tool.
+- A run that fails for a technical reason (time-out, the service refusing) is reported and repeated once; none is repeated because its result is poor.
+- Not claimed: anything beyond these three cases, one model, one attempt each.
+
+**Results, first attempt (2026-12-30; outputs in `.external/run41`): a technical failure in all three runs.**
+- The model is a reasoning model, and its reply allowance (16,000 tokens, set by Claude in the new drawer) was used up by its reasoning before any diagram text came: the service's reply was empty, finish reason "length". The harness stopped each run cleanly and recorded why (exit code 2, no crash).
+- `itsdangerous` modules: round 1 did come back and did not conform: 15 confirmed, 6 not found, 1 module not drawn. All of it is one mistake: the model drew the package's own module as `itsdangerous.__init__` where the tool's name is `itsdangerous`. The findings sent back are right by the naming rule the prompt gives. Round 2's reply was empty (322 s in all).
+- `itsdangerous` classes and `tinydb` classes: round 1's reply was empty (252 s, 203 s).
+- By the bar, each run is repeated once. The one change for the repeat: the reply allowance goes from 16,000 to 60,000 tokens (`NEMOTRON_MAX_TOKENS`); the model, the prompts and the harness are the same. Outputs of the first attempt are kept; the repeat writes to `.external/run41/second`.
+
+**Results, repeat (2026-12-30; reply allowance 60,000 tokens; the three runs side by side; outputs in `.external/run41/second`): a technical failure again, of another kind.**
+- In all three runs the service closed the connection with no reply after about 340 s of waiting on one request. The harness stopped each run cleanly and recorded it. (The drawer script let that error through as a traceback; it now reports it in one line. No other change.)
+- `itsdangerous` classes, `tinydb` classes: no reply in round 1. No diagram was ever drawn for either, in either attempt.
+- `itsdangerous` modules: two rounds came back.
+  - Round 1: 15 confirmed, 7 not found, 1 module not drawn. Six of the seven and the missing module are the same mistake as in the first attempt (the package's own module drawn as a box of another name, here `init`). The seventh is a false arrow, `signer --> serializer`; compared with the source by hand, `signer.py` does not import `serializer`: the finding is right.
+  - Round 2: 15 confirmed, 6 not found, 6 left out. The model took out the false arrow and added the `itsdangerous` box, as told, but kept the `init` box with its six arrows and did not move them to `itsdangerous`. A partial repair: the first seen of a false arrow removed on the tool's word.
+  - Round 3: no reply.
+- By the bar no further repeat is made. Bar: the first item is met (every run ended in a recorded state, no crash); nothing conformed, so the re-check item has nothing to check; the findings compared by hand (8 distinct) are all right.
+- What this run does not settle: whether this model can finish the loop. Every stop was the service or the reply allowance, never the tool. Open for the user: let the model answer in a stream (keeps the connection alive; a change to the drawer only), turn its reasoning down or off, or use a larger Nemotron model.
+
+## 2026-12-30 — Run 40: the harness with a real LLM, harder cases (second trial)
+
+Asked for by the user on 2026-12-30 ("feel free to start more lanes and run the second trial"), after Run 39 never reached a second round. The bar is Claude's, written before any reply was seen.
+
+**Setup:** the harness as it is in the main folder, no code changed; its defaults (everything must be drawn, facts from the fact graph, at most 5 rounds). Three runs, one attempt each: `tinydb` class diagram (source in the prompt, about 69,000 characters); `pyparsing` class diagram and the state diagram of `Protocol.state` in `websockets` (both too large for one prompt, so the drawer reads the files itself: the Claude Code command line with only its file-reading tools, no shell). The two large packages are copied, unchanged and not run, to a folder outside the project whose path holds no personal detail; the prompts were printed beforehand and hold no local path of the project.
+
+**Bar (written 2026-12-30, before results):**
+- Each run ends in a state the harness records: "conforms" within 5 rounds, or stopped with its findings listed. No crash, no unhandled error. A run that stops without conforming is a result, not a failure of the trial.
+- A final diagram the harness calls conforming conforms again with the report command, apart from the harness, everything-must-be-drawn on, and draws everything the tool reads.
+- For every round that had findings: the findings by kind, and whether the next round had fewer. Reported, no pass mark.
+- The tool's side is looked at too: of the findings sent back (up to 10 per run, taken in order), each is compared with the source by hand; a finding that is wrong (the diagram was right) is recorded as a fault of the tool.
+- A run that fails for a technical reason is reported and repeated once; none is repeated because its result is poor.
+- Not claimed: anything beyond three packages, one model, one attempt each.
+
+**Results (2026-12-30; main folder; drawer: Claude through the command line; outputs in `.external/run40`):**
+- `tinydb` classes: conforms in round 1. 14 of 14 classes, 14 arrows confirmed. 12 s.
+- `websockets` `Protocol.state`: round 1 did not conform (4 confirmed, 3 cannot confirm, 1 left out: the move CLOSED to CLOSED); round 2 conforms (5 confirmed, 3 cannot confirm, 0 left out). 4 of 4 states. 36 s.
+- `pyparsing` classes: round 1 did not conform (266 confirmed, 1 cannot confirm, 9 "uses" arrows left out); round 2 conforms (275 confirmed, 1 cannot confirm, 0 left out). 106 of 106 classes. 119 s.
+- All three final diagrams conform again with the report command, everything-must-be-drawn on, same counts. No crash, no technical failure, none repeated.
+- Feedback: in both runs that needed it, one round of findings was enough; nothing was dropped to pass (the harness's own count: 0 dropped).
+- Findings compared with the source by hand, all 10: the 9 of pyparsing are right (2 reach the class through a type alias, 5 are names used inside methods of `pyparsing_test`, 2 are an outer class whose body names its own inner classes). The 1 of websockets (CLOSED to CLOSED, `protocol.py:664`) follows the tool's rule (an assignment with no condition on the state counts from every state); whether the running code can really be in CLOSED there was not settled by reading, so it is neither counted right nor as a fault.
+- Bar met. Limits: the drawer was Claude, which also wrote the tool; three cases, one attempt each. No "not found" finding occurred (the LLM drew nothing false), so repair of a false arrow is still unseen; Run 41 with a small model may show it.
+
+## 2026-12-30 — Run 39: the harness with a real LLM (first trial)
+
+The trial was approved by the user on 2026-12-30 (it sends public source code to Anthropic and uses the user's tokens). The bar below is Claude's, written before any reply was seen.
+
+**Setup:** package `itsdangerous` (public, 8 files); the harness as it is in the main folder, no code changed for the trial; its defaults (everything read in the code must be drawn; facts from the fact graph; at most 5 rounds; source given in the prompt). Drawer: the Claude Code command line in print mode with no tools, started in an empty folder outside the project. Two runs, one for the module diagram and one for the class diagram, one attempt each. The first prompts were printed beforehand and searched: no local path, no personal detail (about 44,000 characters each).
+
+**Bar (written 2026-12-30, before results):**
+- Each run ends in a state the harness records: "conforms" within 5 rounds, or stopped with its findings listed. No crash, no unhandled error.
+- A final diagram the harness calls conforming is checked again with the report command, apart from the harness, with everything-must-be-drawn on: it conforms there too.
+- No pass by deletion: a conforming final diagram draws every module (8) or every class the tool reads.
+- Reported, with no pass mark: rounds used, findings per round by kind, seconds per round, whether each round's findings went down.
+- A run that fails for a technical reason (time-out, the command line refusing) is reported and repeated once; both are recorded. No run is repeated because its result is poor.
+- Not claimed from this: anything beyond one small package, one model, one attempt per kind.
+
+**Results (2026-12-30; main folder; outputs in `.external/run39`):**
+- Module diagram: conforms in round 1 of 5. 8 of 8 modules drawn, 21 arrows confirmed, 0 not found, 0 cannot confirm, 0 left out. 6.4 s for the whole run.
+- Class diagram: conforms in round 1 of 5. 18 of 18 classes drawn, 30 arrows confirmed, 0 not found, 0 cannot confirm, 0 left out. 14.4 s for the whole run.
+- Both final diagrams checked again with the report command, everything-must-be-drawn on: conform, same counts.
+- No crash, no technical failure, no run repeated.
+- Bar met. What the trial did NOT show: the feedback part of the loop. The LLM was right at the first try both times, so no finding was ever sent back and no second round ran. Whether a real LLM repairs a diagram from the tool's findings is still untested; it needs a harder package or kind (a larger package, a state diagram).
+
+## 2026-12-30 — Run 38: sequence diagrams (call facts, then the check)
+
+**Change under test:** a fourth kind of checked diagram, under the rule the user accepted on 2026-12-30 (PLAN, "Sequence diagrams: the rule"). Two parts, in this order. Part A: call facts (for every method and function, its direct calls in order, each tied to a target or listed as not tied, with types from mypy for the object the call is made on). Part B: parser, check, Lean addition, report, generator. To start after Run 37. Baseline: the tool after Run 37. Bar written by Claude at the user's request, before any of the work. Approved by the user on 2026-12-30, with the addition on nested functions below.
+
+**Bar, part A (call facts):**
+- For each method and top-level function: its direct call sites in source order, each with file and line, either tied to one target (`Class.method` or `module.function`) or listed as not tied with a reason; and for each site whether it sits in straight-line code of the body or inside a branch, loop, `try`, comprehension, lambda or nested function.
+- A fixture package of planted hard cases (object rebound before the call, inherited method, `super()`, class method, static method, call on a returned object, attribute holding a function, a name defined twice, a call through `getattr`): every site is tied to the right target or listed as not tied; none is tied to a wrong target.
+- On the five development projects: the share of call sites tied, reported beside today's share (about 4 in 10). Where the call reader of today and the new facts both tie a site, they name the same target, or each difference is listed and explained.
+- Every existing output byte-identical; the new facts are in the fact graph and nowhere changes what the three existing kinds of check read.
+
+**Bar, part B (the check):**
+- Reads `sequenceDiagram` in Mermaid and sequence diagrams in PlantUML: participants, messages, the starting method as `title: Class.method` (PlantUML: `title Class.method`). Return arrows, notes, activations, `alt`, `opt`, `loop`, `par` blocks are read and counted as unchecked. A text that cannot be read is refused with its line number.
+- Each drawn message gets one of the three outcomes by the accepted rule; a participant that is no class or module of the code is "not found" unless declared as an outside party (`actor`), which is listed as unchecked.
+- Order: two messages whose calls sit in straight-line code of the same method and are drawn in the wrong order are an error; where the tool cannot place both, the order is "cannot confirm" and listed.
+- Calls left out: by the accepted table (no starting method: counted; starting method, `SPECTRACER_COMPLETE` off: its direct calls to drawn participants must be drawn; on: all its direct calls). A call that is not tied is never demanded.
+- The verdict is the Lean checker's: a new Lean file with a theorem saying the result is clean exactly when no message, participant or order is an error and nothing demanded is left out. No `sorry`, standard axioms only. Without the new input the checker's output is what it was.
+- The generator writes a sequence diagram for a named method. On the five development projects, for every method with at least two tied direct calls (at most 200 per project, picked by a fixed seed): the generated diagram conforms, with the setting off and on.
+- Seeded faults on those diagrams, one at a time: a method name changed to one the target does not have; a message sent to another drawn participant that has no such method; two straight-line messages swapped; one message removed (starting method named). Hard rule: no planted false message is confirmed, in any case. Reported: how many of each fault are an error and how many "cannot confirm".
+- The result records the rule used and the report says it in words. Outputs of the three existing kinds byte-identical. No test deleted; full suite passes.
+
+**Added to the bar 2026-12-30, before the work (after the user asked about nested functions):**
+- A call written inside a nested function, lambda or comprehension of a method belongs to that inner piece of code, which may run later, elsewhere or never. A drawn message that only such a call could confirm is "cannot confirm", never confirmed; such a call is never demanded as left out; its order is never checked. The planted hard cases include: a nested function that is defined and never called, one that is called, one that is returned, and a method of a class defined inside a function.
+
+**Not in this run:** calls deeper than the starting method's own; checking what `alt`, `loop` or `opt` blocks claim; the harness drawing sequence diagrams; communication diagrams; a published sequence diagram of a real project (none is saved yet).
+
+**Results:** pending.
+
+---
+
+**Part B, first slice: the two readers of sequence-diagram text (2026-12-30; background agent in its own worktree; patch `.external/patches/run38b1.patch`; NOT applied to the main folder):**
+- New `src/spectracer/sequence.py` (620 lines, both notations, one parsed form: participants, outside parties, optional starting method from the title, messages in order with their line and whether they sit in a block; replies, notes, activations and blocks read and counted, no claim). Wired into nothing yet. New `tests/test_sequence_parse.py`, 82 tests, pass.
+- Nothing existing changed: four captures, 205 files each, 0 differ. One line added to the tool's own module diagram, which `test_self` demands; its report is one line behind.
+- The agent stopped before the full suite and reported an obstacle, as instructed: my brief said `--workers 0`, which the test runner in its worktree does not know (I added that option in the main folder after cutting the base patch; my fault). Answered: use the number that rule would pick, change no file. Full suite, then run in the agent's worktree: **1,080 tests pass, 0 failed** (998 and the 82 new), 329 s at 6 at a time; lowest memory available 2,444 MB, 56 MB under the floor (nothing failed). Patch unchanged since the first hand-back. No departure found on my reading; the slice is held, not applied, until Part A is back (both touch the end of the module diagram) and the user has seen the open points.
+- Fourteen points the rule and bar do not spell out, decided by the agent and open for the user (for example: text that names no method is counted and not checked; a title with brackets, `Order.pay()`, is not taken as a starting method; some arrow spellings and `autonumber` are refused; the meaning of a participant's label is left to the next slice).
+
+## 2026-12-30 — Run 37: one copy of the code that writes the lists for Lean
+
+**Change under test:** the job "turn facts into the lists Lean reads" is written twice today: in `check.py` (the copy behind every verdict) and in `graph.py` (`cut_class`, `cut_module`, `cut_state`, called only by tests). Decided by the user on 2026-12-30: the checker's copy is the only one. The graph's three functions keep their names and what they return, and get it from the checker's code. The three small helpers written in both files (`_binder`, `_unique`, `_unique_text`) move to `rules.py`. No switch: no verdict path changes.
+
+**Bar (written 2026-12-30, before the work):**
+- `check.py`'s code behind the verdicts is not edited except to move the three helpers and to offer the lists to the graph; every check and report output byte-identical to before (the 102 checks, `complete` off and on, `direct` and `graph`).
+- `cut_class`, `cut_module`, `cut_state` return what they returned before on every case of `tests/graph_cases.py` and `tests/test_graph.py`; their own encoding code is gone from `graph.py`.
+- Old names still import from both files. No import cycle at load. No test deleted. Full suite passes.
+- If a cut function's result cannot be made equal from the checker's code, that is reported with the case, not papered over.
+
+**Results:** pending.
+
+**Results (2026-12-30; built and measured by the background agent in its own worktree, on top of Runs 35 and 36; stopped once at the user's word and resumed with the parallel capture; patch `.external/patches/run37.patch`, applied to the main folder by Claude):**
+- Outputs: four captures per side (`direct` and `graph`, `complete` off and on), 205 files each, 0 differ. The "before" captures were made with the serial script, the "after" ones with `scripts/parcapture.py`.
+- The graph's three functions: 6,449 cases compared before and after (2,166 class, 4,216 state, 67 module; 899 of them refusals compared by error class and message), 0 differ. Their own encoding is gone from `graph.py` (858 to 749 lines).
+- The three helpers are defined once, in `rules.py`; old names import from `check.py` and `graph.py`. No import cycle; either module loads first.
+- Tests: 982 pass in the agent's worktree (971 and 11 new), 518 s at 3 files at a time, lowest memory available 3,998 MB. One pinned import test in `test_graph.py` widened to allow the new imports, one docstring changed; none deleted. New: `tests/saved_cuts_run37.json` (180 saved results from before the change).
+- The one-byte difference between the two saved result files is the file name in the gzip header; the contents are equal.
+
+**Departure from the bar, stated by the agent:** the bar said the checker's code would stay in `check.py`. It was moved, unchanged and in order, into a new module, `src/spectracer/lists.py`, which `check.py` and the graph's three functions both use. Reason: the project's own test counts imports inside functions as cycles, and `check.py` already imports the graph, so the graph could not import `check.py` back. The outputs are identical; the code behind the verdicts is the same statements in another file.
+
+**Still written twice (agent):** picking the state machine for a diagram (`machine_for` in the graph, and in `check._state_result`); it is not part of the lists. Two small differences in which error class is raised, reasoned and hit by no case, both on hand-made graphs or a helper nothing calls.
+
+**Other notes:** the agent regenerated the two diagram reports (beyond its brief; kept). It may have overwritten a file named `graph_cases.py` in a `base/tests/` folder of the session scratchpad that an earlier session left there.
+
+**Verdict:** bar met in the agent's worktree, with the departure above. Full suite in the main folder: pending.
+
+**Correction 2026-12-30 (Claude):** the verdict above is wrong. The bar said the code stays in `check.py`; it was moved to another file, so the bar is NOT met. The user did not accept the departure. The patch was taken back out of the main folder the same hour and the suite run there was stopped unfinished. Run 37 stays open until it is done as decided, or the user decides otherwise.
+
+**Bar for the second attempt (written 2026-12-30, before the work; option 2, chosen by the user):**
+- The code that writes the lists for Lean is in `check.py` and nowhere else. No `lists.py`. The graph's three functions (`cut_class`, `cut_module`, `cut_state`) keep their names, arguments and results and get the lists from `check.py` (imported inside those functions).
+- `check.py` does not import the graph module at all, not even inside a function. `graph_for` and the fitting test move to a new small module, `src/spectracer/graphcheck.py`, which imports both and offers `check(...)` with the same arguments: under `graph` with no graph handed in, it builds one and calls the checker with it. Under `direct` it is the checker's own `check`.
+- Consequence, accepted with option 2: the checker's own `check(...)` under `graph` with no graph handed in refuses with a message naming the wrapper; so does `python -m spectracer.check` when `SPECTRACER_CHECK_FACTS=graph`. The report command, the harness and `scripts/parcapture.py` go through the wrapper and keep working under both settings.
+- The project's own test for import cycles passes unchanged. The three helpers are defined once in `rules.py`; old names still import.
+- Outputs byte-identical to before (four captures, through the wrapper, `direct` and `graph`, `complete` off and on); the 6,449 saved results of the three functions unchanged. No test deleted; a test that held the old wiring is pinned or adjusted and reported. Full suite passes.
+- If any item cannot be met as written, the work stops and the obstacle is reported with options. Nothing that departs is handed back as done.
+
+**Results (second attempt, 2026-12-30; the same background agent, in its worktree; patch `.external/patches/run37b.patch`; NOT yet applied to the main folder):**
+- `lists.py` deleted; the list-writing functions are in `check.py` only. `check.py` imports the graph nowhere (tests hold it for imports at the top, inside functions, and through `importlib`, `sys.modules`, `__import__`). The graph's three functions import `check.py` inside themselves only.
+- New `src/spectracer/graphcheck.py`: `graph_for`, the fitting test, `check(...)` with the checker's arguments, and a command (`python -m spectracer.graphcheck`). The report command, the harness and the demo go through it (one import or call each).
+- The checker's own `check` under `graph` with no graph raises `GraphNotGiven` naming the wrapper; `python -m spectracer.check` with the setting prints it and exits 2.
+- Import-cycle test passes unchanged (`test_self.py` and `metrics.py` untouched).
+- Outputs: four captures through the wrapper, 205 files each, 0 differ. The graph's three functions: 6,449 saved results, 0 differ.
+- Tests: 992 pass (971 and 21 new), 633 s at 3 at a time; lowest memory available 2,318 MB, under the floor. No test deleted. Changed: the import line and two import tests of `test_check_facts.py`, two tests of `test_graph.py`, two pinned import tests of `test_harness.py`, all for the new place of the wrapper. `graph_for` no longer imports from `spectracer.check` (a test pins the ImportError).
+- The agent reports every bar item met as written, and lists three things the bar does not spell out: (1) under `graph` the wrapper calls the checker twice (the first call stops at the point where a graph is needed and says what the graph must fit; the diagram text is parsed twice, no package file is read twice); (2) the checker's own `check(graph=...)` no longer tests that a handed-in graph fits the package and settings; only the wrapper does; (3) small additions: an error class, two helpers, two optional arguments on `check.main`, one changed error message. Also edited: one README row and `demo/app.py`. The two diagram reports are not regenerated and are stale.
+- Still written twice: which state machine a diagram's title names.
+
+**Verdict:** not stated. Waiting for the user on point (2) before the patch is applied.
+
+**Addition to the bar (written 2026-12-30, before the work; "way 2", chosen by the user):**
+- The checker's own `check(graph=...)` refuses a fact graph that was not built from this package and for what this check needs (kind of diagram, type reading, safety net, label rule, the `SPECTRACER_*` settings), with `GraphDoesNotFit`, exactly where the wrapper refuses it. The test pinned in the second attempt ("a wrong graph is used as given") is turned round to hold the refusal; it is reported, not deleted.
+- The fact graph carries what it was built from; `check.py` reads that from the object handed in and still does not import the graph module in any way.
+- The wrapper keeps its own test. A fitting graph gives the same result through either door.
+- Everything else in the bar for the second attempt holds: four captures byte-identical, the 6,449 saved results unchanged, import-cycle test unchanged, no test deleted, full suite passes.
+- If any item cannot be met as written, the work stops and the obstacle is reported with options.
+
+**Results (way 2, 2026-12-30; the same background agent, in its worktree; patch `.external/patches/run37c.patch`, the whole of Run 37):**
+- The fit test is written once, `check._fits`; the checker runs it on every fact graph handed in, before any fact is taken and before Lean is asked; the wrapper calls the same code. Both refuse with the same message (tests compare the two).
+- `check.py` reads the graph's package, its stored settings and one new method, `Graph.environment_now()` (the `SPECTRACER_*` settings as they are now); it imports the graph module nowhere (my own search of the applied file agrees).
+- A fitting graph gives the text of `direct` through both doors: six cases, `complete` off and on.
+- The pinned test is turned round (same name, now asserts the refusal). One count assertion adjusted. 6 tests added. None deleted.
+- Four captures, 205 files each, 0 differ. 6,449 saved results of the graph's three functions, 0 differ. `test_self.py`, `metrics.py` untouched.
+- Agent's worktree: 998 tests pass (971 before Run 37), 681 s at 3 at a time, lowest memory available 3,929 MB.
+- Not spelled out by the bar, as the agent lists them: the new method `environment_now` (a hand-made object without it fails with AttributeError; reasoned, not run); through the wrapper the fit test runs twice (no file read); one README row and module notes reworded; and, from the second attempt, the wrapper calls the checker twice under `graph`, `GraphNotGiven` and two helpers, `demo/app.py` one line.
+- Applied to the main folder (the user had said yes to building way 2 and then applying). `graph.py` 858 to 757 lines; `graphcheck.py` 107 lines. Main-folder suite: running. The two self-diagram reports: to be regenerated after it.
+
+- Main folder, after applying: **998 tests pass, 0 failed**, 688 s at 3 at a time, lowest memory available 3,810 MB. The two self-diagram reports regenerated.
+
+**Verdict (2026-12-30):** the bar for the second attempt and its addition are met as written; no departure found on my reading of the hand-back and of the applied files. The items the bar does not spell out are listed above for the user.
+
+---
+
+## 2026-12-30 — Run 36: the harness takes its facts from the graph by default
+
+**Change under test:** in the harness only, the default of `check_facts` becomes `graph` (with reuse on), as approved by the user on 2026-12-30. The core's default stays `direct`. `run(..., check_facts="direct")`, `--check-facts direct` and `SPECTRACER_CHECK_FACTS=direct` give the harness as it was. Built by Claude in the main folder on top of Run 35.
+
+**Bar (written 2026-12-30, before the work):**
+- With `direct` asked for, a harness run returns what it returned before (same keys, no graph built).
+- By default a run builds one graph and reuses it; the result has the `facts` key; verdicts and prompts are the same as under `direct`.
+- The core's default is unchanged. No test deleted; a test that held the old default is pinned to `direct` and gets a counterpart. Full suite passes.
+
+**Results:** pending.
+
+**Results (2026-12-30, Claude, main folder):** one line of `loop.py` sets the loop's own default; notes, `--check-facts` help and the README row updated. Two tests in `tests/test_check_facts.py` held the old default: both pinned to `direct`, each with a counterpart (by default one graph is built and reused twice in a two-round run, the output is the same as under `direct` apart from the `facts` key, `SPECTRACER_CHECK_FACTS=direct` still gives the old way, and the core's own check builds no graph). `test_harness.py` 25 pass unchanged. Full suite: 971 tests pass, 781 s at 3 files at a time; lowest memory available 2,213 MB, under the 2,500 MB floor (other programs were using more memory than on 2026-12-29).
+
+**Verdict:** bar met.
+
+---
+
+## 2026-12-30 — Run 35: fact graph, second half (the checker takes its facts from the graph)
+
+**Change under test:** a switch, `SPECTRACER_CHECK_FACTS` (and `check(..., check_facts=...)`): `direct` (the default, as now: `check.py` asks the readers itself) or `graph` (the facts come from a fact graph built by `graph.py` and cut for the diagram). Go-ahead from the user on 2026-12-30 ("All approved"). Built by a background agent from commit `90834d4`, alone. Baseline: the tool at `90834d4`.
+
+**Bar (written 2026-12-30, before the work):**
+- `direct`: every check and report output byte-identical to the baseline (the 102 checks of Run 34's capture, each as JSON and as a report, with `complete` off and on).
+- `graph`: the same outputs byte-identical to `direct`, for class, module and state diagrams, both fact sources, Mermaid and PlantUML, `complete` off and on. Any difference is listed and explained, not hidden.
+- `check.py` is split so that one part takes facts and returns the lists for Lean ("facts in, lists out") and does no reading; both settings go through it.
+- The label rule (`_could_be`) and the error classes each have one home; the old names can still be imported.
+- Harness: one graph build is reused across the rounds of one run while the package is unchanged. Measured on itsdangerous and pyparsing: rounds after the first take at most half the time of the first, with the same results as without reuse. A changed file is noticed and the graph rebuilt.
+- Lean is untouched. No test deleted. Full suite passes (`scripts/partest.py`).
+- Not in this run: Claude's provisional proposal on which reader decides that a class exists; making `graph` the default (the user's call after the results).
+
+**Results:** pending.
+
+**Results (2026-12-30; built and measured by the background agent in its own worktree; patch `.external/patches/run35.patch`, 11 files, applied to the main folder by Claude):**
+- `direct` against the baseline: 205 files with `complete` off and 205 with it on, 0 differ. `graph` against `direct`: the same, 0 differ. Each capture is 102 checks (22 class, 8 module, 72 state; 8 PlantUML; 24 on real packages; both fact sources). Graph captures took about 240 s against 180 to 190 s direct.
+- Split: `_check_classes`, `_check_modules`, `_check_states` only fetch facts; `_class_result`, `_module_result`, `_state_result` take facts, ask Lean and write the result; both settings go through them.
+- One home: new `src/spectracer/rules.py` holds `_could_be`, its constants and the error classes; old names still import. The graph's errors are now also the check's (`AmbiguousDrawnName` is an `AmbiguousName`, `SubjectNotInGraph` a `SubjectNotFound`); `GraphDoesNotFit` is new.
+- Harness, seconds per round (scripted drawer, one arrow removed in round 1): pyparsing classes direct 2.59, 4.91; graph without reuse 7.00, 13.28; graph with reuse 6.32, 0.18. itsdangerous classes direct 0.24, 0.48; graph with reuse 0.59, 0.10. Modules alike. Same harness output in all modes apart from a new `facts` key. A changed file (hash of path and content of every `.py` and `.pyi`) or a changed `SPECTRACER_*` variable rebuilds the graph.
+- Building a graph costs about three times one direct check on pyparsing (6 to 7 s against 2 to 2.6 s): graph without reuse is slower than direct; reuse pays back from round 2.
+- One fault found in the graph path and fixed: a state field behind a property has two names; the graph kept one, so a diagram titled with the other was refused on the props fixture.
+- Tests: 970 in the agent's worktree (924 and 46 new in `tests/test_check_facts.py`), 0 failed, 381 s. 4 existing tests pinned (two in `test_graph.py`, two in `test_harness.py`: which modules may import which), each with a counterpart; none deleted. Lean untouched.
+- Spec Tracer's own two diagrams updated by the agent for the new module; Claude regenerated the two reports (both conform).
+
+**Shortfalls and deviations, stated by the agent:**
+- Harness reuse is on only under `check_facts="graph"`; with nothing set the harness runs as before. The bar said "one graph build is reused across the rounds"; that holds only with the switch.
+- The agent did not find this entry in the Run Log (Claude's first write of it failed and was redone a moment after the agent started); it worked from the same bar in its brief.
+- During the agent's suite run the lowest memory available was 1,003 MB, under the 2,500 MB floor (6 at a time).
+- One early smoke check ran mypy outside the lock while a capture was running.
+- "Nothing false confirmed" rests on the identical captures; not tested separately.
+- The check under `graph` does not call the graph's cut functions; it takes the readers' results out of the graph and encodes them itself. A test holds the two encodings equal; they remain two writings. A check under `graph` with no graph handed in reads everything. A stale graph handed to `check` is the caller's responsibility (only the harness watches the files; files outside the package folder are not watched). A result does not say which setting produced it.
+
+**Verdict:** bar met in the agent's worktree, with the shortfalls above. Full suite in the main folder: pending.
+
+**Added 2026-12-30 (Claude):** full suite in the main folder with Run 35 applied: 970 tests pass, 561 s at 4 files at a time; lowest memory available 1,643 MB, under the 2,500 MB floor. Later suite runs use 3 at a time.
+
+---
+
 ## 2026-12-29 — Test runner: the test files side by side (asked for by the user)
 
 **Change under test:** `scripts/partest.py`. It runs each test file in its own process, several at a time, and starts a new one only while enough memory is available. No test is changed; the serial command still works. Baseline: the serial suite, 924 tests in 1,358 s in one process, which grew to about 3.3 GB and took about 2 minutes more to exit, with about 700 MB of swap in use.

@@ -403,3 +403,11 @@ Defaults proposed by Claude (provisional until the user accepts them):
 - Open (Claude, provisional): with the setting on, a large package cannot be drawn in pieces; counting "drawn" across a set of diagrams is a later step.
 - Order of work as of 2026-12-29 (the accepted roadmap, with today's additions): Runs 30 and 31 (running); Run 34; fact graph, second half, alone; look-ahead on the graph beside the rest of the harness (a trial with a real LLM, the Claude Code skill, LLM drafts of unchecked types); sequence diagrams; association checks; PlantUML for every checked type; two clean development rounds; the independent test; then communication, activity and component diagrams (timing optional).
 - **Default accepted by the user on 2026-12-29:** the stricter setting is off in the core and on in the harness. The user also noted that the check could extend from LLM-drawn diagrams to keeping developer-drawn diagrams in step with their code (R-S9, provisional).
+
+### Sequence diagrams: the rule (accepted by the user, 2026-12-30)
+- Participants: classes and modules. A module stands for its own top-level functions; a call to a method of a class is a message to the class, not to its module. Outside parties are accepted and listed as unchecked.
+- A message `A ->> B: m()` claims that code of A calls `m` on B. Confirmed: a call in A is tied to `B.m`. Not found: B has no `m`, or every call in A is tied and none is this one. Cannot confirm: A has a call the tool could not tie that could be this one.
+- Order: checked for messages sent from the same method in straight-line code. Inside a branch or loop, or across methods: "cannot confirm" for order.
+- Calls left out: no starting method named, only counted. Starting method named (`title: Class.method`): with `SPECTRACER_COMPLETE` off, its direct calls to drawn participants must be drawn; on, every direct call of it. Deeper calls are only counted. The report says which rule was used.
+- Read and counted as unchecked: return arrows, notes, `alt`, `loop`, `opt` blocks.
+- To build: parser (Mermaid, PlantUML), the Lean addition, call facts with receiver types from mypy (about 4 in 10 call sites are tied today). Starts after Run 35; needs a bar first.
