@@ -47,4 +47,10 @@ flowchart LR
     rules
     check --> rules
     factgraph --> rules
-    check --> factgraph
+    factgraph --> check
+    wrapper["spectracer.graphcheck"]
+    wrapper --> check
+    wrapper --> factgraph
+    wrapper --> reader
+    wrapper --> mypy_facts
+    report --> wrapper

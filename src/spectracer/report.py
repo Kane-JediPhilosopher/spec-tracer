@@ -21,7 +21,8 @@ import sys
 from pathlib import Path
 
 from .behaviour import slice_field
-from .check import AmbiguousName, MypyUnavailable, SubjectNotFound, check
+from .check import AmbiguousName, MypyUnavailable, SubjectNotFound
+from .graphcheck import check      # Run 37: the check, with a fact graph built for it under SPECTRACER_CHECK_FACTS=graph
 from .mermaid import DiagramError
 from .metrics import package_metrics
 from .summary import checkability

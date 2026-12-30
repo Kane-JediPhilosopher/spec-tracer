@@ -3,9 +3,15 @@
 sent() gives the lists that check.py sends to the Lean checker today for a diagram, by standing in for
 check._lean and keeping what it is handed; the checker is not run. cut() gives the lists the graph rebuilds
 for the same diagram. same_lists() holds the two equal, as JSON text.
+
+Since Run 37 the graph's cut functions get their lists from check.py's own code, so same_lists() can no longer catch
+a slip in a second writing of the encoding (there is none). What it still holds: that a cut hands the check's code the
+right facts, the right state machine and the right settings, and names the errors as before. fixture_cuts() and
+tests/saved_cuts_run37.json hold the cuts to what the graph's own encoding gave before it was removed.
 """
 import contextlib
 import copy
+import hashlib
 import json
 from pathlib import Path
 from unittest import mock
@@ -97,6 +103,47 @@ def cut(graph, diagram, source: str = "mypy", uses: str = "all", rule: str = "fi
     except (graph_module.AmbiguousDrawnName, graph_module.SubjectNotInGraph) as error:       # the graph's names for the check's two errors
         return ("error", {"AmbiguousDrawnName": "AmbiguousName", "SubjectNotInGraph": "SubjectNotFound"}[type(error).__name__], str(error))
     return ("lists", json.dumps(lists))
+
+
+SAVED_CUTS = ROOT / "tests" / "saved_cuts_run37.json"
+MODULE_CUTS_OF = ("shop", "typed")
+
+
+def saved_form(call) -> list:
+    """What a cut function gives, in the form Run 37 saved it in: ["lists", the JSON text], or ["error", the error's own
+    class name, its words]."""
+    try:
+        return ["lists", json.dumps(call())]
+    except Exception as error:
+        return ["error", type(error).__name__, str(error)]
+
+
+def fixture_cuts() -> dict:
+    """Run 37: what the cut functions give today for every diagram file written for a fixture package, under every
+    setting that changes the lists (class diagrams: each source of links that can be read here, both "uses" rules, both
+    "cannot confirm" rules; state diagrams: both rules, the safety net on and off), and for the made-up module
+    diagrams of two packages. Case -> the sha256 of its saved form. tests/saved_cuts_run37.json holds the same, as the
+    graph's own encoding gave it before Run 37 removed that encoding (taken from .external/run37/cuts37.py's file)."""
+    out = {}
+    keep = lambda key, call: out.__setitem__(key, hashlib.sha256(json.dumps(saved_form(call)).encode("utf-8")).hexdigest())
+    for path in sorted(FIXTURES.rglob("*.mmd")) + sorted(FIXTURES.rglob("*.puml")):
+        if path.parent.name == "real":
+            continue
+        package = path.parent if (path.parent / "__init__.py").exists() else FIXTURES / path.name.split(".")[0]
+        diagram = parsed(path.read_text(encoding="utf-8"))
+        tag = f"fixture file {path.relative_to(FIXTURES).as_posix()}"
+        if isinstance(diagram, StateDiagram):
+            for rule, net in STATE_SETTINGS:
+                keep(f"{tag}|state|{rule}|{net}", lambda: graph_of(package, net).cut_state(diagram, rule))
+        elif isinstance(diagram, ClassDiagram):
+            notation = "plantuml" if path.suffix == ".puml" else "mermaid"
+            for source in SOURCES:
+                for uses, rule in CLASS_SETTINGS:
+                    keep(f"{tag}|class|{source}|{uses}|{rule}|{notation}", lambda: graph_of(package).cut_class(diagram, source, uses, rule, notation))
+    for name in MODULE_CUTS_OF:
+        for n, diagram in enumerate(drawn_modules(graph_of(FIXTURES / name).module_facts())):
+            keep(f"fixture package {name}/made-up module {n}|module", lambda: graph_of(FIXTURES / name).cut_module(diagram))
+    return out
 
 
 def same_lists(test, package, diagram, notation: str = "mermaid") -> int:

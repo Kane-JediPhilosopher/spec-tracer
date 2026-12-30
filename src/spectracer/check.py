@@ -178,27 +178,51 @@ SPECTRACER_COMPLETE:
          and "complete". One package drawn across several diagrams is not covered: each diagram is asked to
          hold everything.
 
-Where the facts come from (Run 35). The switch is the check_facts argument of check, or the environment variable
-SPECTRACER_CHECK_FACTS:
+Where the facts come from (Run 35; who builds the graph changed in Run 37). The switch is the check_facts argument of
+check, or the environment variable SPECTRACER_CHECK_FACTS:
   "direct"  (the default) the check calls the readers itself, as it always did. A result is byte for byte what it was.
   "graph"   the check takes the same facts out of a fact graph (graph.py), which holds each reader's result as that
-            reader gave it. The graph is built here for the one check, or handed in with the graph argument, already
-            built, so that one build serves many checks of the same package (the harness does this). A graph that is
-            handed in must have been built under the settings this check runs under (the Run 27 switch; for a state
-            diagram the safety net and the label rule; the SPECTRACER_* variables the readers obey) and must hold the
-            source of class links that is asked for; otherwise the check stops with a GraphDoesNotFit (a GraphError) and says what differs.
-            It is not checked that the graph is of this very package beyond the folder's name, nor that the files are
-            as they were when it was built: that is the caller's part (graph_for and the harness's own test of the
-            files). Results are meant to be the same as under "direct", key for key; a result does not say which of
-            the two was used. Building a graph reads everything every reader gives, so one check under "graph" with
-            no graph handed in does more work than the same check under "direct", and a reader the check would not
-            have called (the state reader, for a class diagram) can stop it.
+            reader gave it. The graph is handed in with the graph argument, already built. Since Run 37 this module
+            does not import the graph module at all, so it cannot build a graph: with "graph" and no graph handed
+            in, check stops with a GraphNotGiven (a GraphError) that names the way round,
+            spectracer.graphcheck.check. That function takes the same arguments, builds a graph that fits when none
+            is given, and then calls this check with it; under "direct" it is this check. graph_for is there too.
+            The report command, the harness and the demo go through it.
+            A graph that is handed in must fit, whoever hands it in and through whichever of the two functions: it
+            must have been built under the settings this check runs under (the Run 27 switch; for a state diagram the
+            safety net and the label rule; the SPECTRACER_* variables the readers obey) and must hold the source of
+            class links that is asked for; otherwise the check stops with a GraphDoesNotFit (a GraphError) and says
+            what differs. The test (_fits) is written here, once, and reads everything off the graph object itself;
+            graphcheck uses the same function. It is not checked that the graph is of this very package beyond the
+            folder's name, nor that the files are as they were when it was built: that is the caller's part
+            (graph_for and the harness's own test of the files).
+            Results are meant to be the same as under "direct", key for key; a result does not say which of the two
+            was used. Building a graph reads everything every reader gives, so one check under "graph" with a graph
+            built for it does more work than the same check under "direct", and a reader the check would not have
+            called (the state reader, for a class diagram) can stop the build.
   Since Run 35 this module is in two parts. The functions that read the code (_check_classes, _check_modules,
   _check_states) only fetch the facts, from the readers or from the graph. The functions that take those facts
   (_class_result, _module_result, _state_result: "facts in, lists out") build the lists for the Lean checker, ask
   it, and write the result; they read no file of the package, and both settings go through them. One thing is
   different in the order of work under "direct", and in nothing else: the call sites and the members of classes
   are now read before the drawn names are bound, where they were read after; the facts are the same.
+
+One writing of the lists (Run 37). Until Run 37 graph.py held a second writing of the lists for the Lean checker (its
+cut_class, cut_module and cut_state, used by tests only). Now this module's is the only one, and each "facts in, lists
+out" function is in two steps:
+  _class_lists, _module_lists, _state_lists    the facts and the diagram in, the lists for the Lean checker out (and,
+                                               beside them, what the second step needs of the work done). They ask
+                                               nothing of the Lean checker and read no file.
+  _class_result, _module_result, _state_result call the first step, ask the Lean checker, and write the result.
+The graph's three cut functions import the first step from this module (inside those functions) and return its lists.
+So that this is no circle of imports (the tool allows none, not even inside functions: tests/test_self.py), this
+module no longer imports graph.py: graph_for moved to graphcheck.py, which imports both; the test that a graph fits
+stayed here (_fits) and asks the graph object for what it needs.
+No switch: the statements behind the lists are the ones that were there, in the order they were in, so every result is
+byte for byte what it was. _state_result still finds the one state machine the diagram names and hands it to
+_state_lists; _state_lists takes the start marker as an argument (behaviour.START unless a graph says otherwise)
+because a graph names its own. The three small helpers _binder, _unique and _unique_text moved to rules.py, where
+graph.py finds them too.
 """
 from __future__ import annotations
 
@@ -216,7 +240,9 @@ from .modules import extract_modules
 from .mypy_facts import MypyUnavailable, differences, mypy_facts
 # Run 35: the label rule and the two error classes have one home, rules.py, shared with graph.py. The names below are
 # those very objects, importable from here as before.
-from .rules import AmbiguousName, GraphDoesNotFit, GraphError, SubjectNotFound, _BY_ITS_METHOD, _LABEL_DOUBT, _NARROWED, _NEVER_A_METHOD, _could_be  # noqa: F401
+from .rules import AmbiguousName, GraphDoesNotFit, GraphError, GraphNotGiven, SubjectNotFound, _BY_ITS_METHOD, _LABEL_DOUBT, _NARROWED, _NEVER_A_METHOD, _could_be  # noqa: F401
+# Run 37: the three small helpers that graph.py also wrote have their one home there too; the old names are those very functions.
+from .rules import _binder, _unique, _unique_text  # noqa: F401
 
 _STATE_RULES = ("all", "arrows")
 _CHECK_FACTS = ("direct", "graph")
@@ -242,43 +268,10 @@ def is_plantuml(diagram_text: str) -> bool:
     return any(line.strip().startswith("@startuml") for line in diagram_text.splitlines())
 
 
-def _binder(kind: str, ids: list[str], notation: str = "mermaid"):
-    """Bind a name as written to one id in the code: the id itself, or the one id that ends with it."""
-    def bind(name: str) -> str:
-        if name in ids:
-            return name
-        found = [i for i in ids if i.endswith("." + name)]
-        if len(found) > 1:
-            short = name.split(".")[-1]
-            example = (f'class "{found[0]}" as {short}' if notation == "plantuml"
-                       else f'{"class " if kind == "class" else ""}{short}["{found[0]}"]')
-            raise AmbiguousName(f"diagram {kind} {name!r} matches several in the code: {', '.join(found)}. "
-                                f'Name it in full, for example: {example}')
-        return found[0] if found else name   # an unbound name is left as written and will be reported
-    return bind
-
-
-def _unique(edges: list) -> list[list[str]]:
-    """Each link once, in the order drawn (two drawn names can stand for one element)."""
-    out: list[list[str]] = []
-    for edge in edges:
-        if list(edge) not in out:
-            out.append(list(edge))
-    return out
-
-
 def _outcomes(findings: dict, kinds: tuple[str, ...]) -> dict:
     """Counts of drawn arrows by outcome, taken from the lists Lean returned."""
     count = lambda prefix: sum(len(findings[prefix + kind]) for kind in kinds)
     return {"confirmed": count("confirmed"), "not_found": count("hallucinated"), "cannot_confirm": count("cannotConfirm")}
-
-
-def _unique_text(items) -> list[str]:
-    out: list[str] = []
-    for item in items:
-        if item not in out:
-            out.append(item)
-    return out
 
 
 def _because(doubt: dict[str, list[str]], edges: list[list[str]]) -> dict[str, list[str]]:
@@ -351,9 +344,11 @@ def check(diagram_text: str, package_dir: str | Path, uses: str | None = None,
     check_facts (every kind of diagram; Run 35): "direct" (the default): the check calls the readers itself, as always;
     "graph": it takes the same facts from a fact graph (graph.py). SPECTRACER_CHECK_FACTS sets the default. Any other
     value is a ValueError.
-    graph: a fact graph already built for this package (graph_for gives one that fits), so that one build serves many
-    checks. Giving one asks for check_facts="graph" when neither the argument nor the variable says anything; with
-    check_facts "direct" it is a ValueError. See the module notes for what the graph must fit."""
+    graph: a fact graph already built for this package (spectracer.graphcheck.graph_for gives one that fits), so that
+    one build serves many checks. Giving one asks for check_facts="graph" when neither the argument nor the variable
+    says anything; with check_facts "direct" it is a ValueError. A graph that does not fit this check is refused with
+    GraphDoesNotFit. With "graph" and no graph, this function raises GraphNotGiven: spectracer.graphcheck.check, with
+    the same arguments, builds the graph (Run 37; see the module notes)."""
     check_facts = facts_mode(check_facts, graph)
     state_types = reader.types_mode(state_types)
     complete = complete or os.environ.get("SPECTRACER_COMPLETE") or "off"
@@ -427,37 +422,31 @@ def _label_setting(rule: str, label_doubt: str | None) -> str:
     return label_doubt
 
 
-def graph_for(package_dir: str | Path, kind: str, facts: str | None = None, cross_check: bool | None = None,
-              state_cannot_confirm: str | None = None, state_safety_net: str | None = None, state_types: str | None = None,
-              state_label_doubt: str | None = None):
-    """Run 35: a fact graph of the package, built under the settings a check of a diagram of this kind ("class",
-    "module" or "state") would run under, so that check(..., graph=it) accepts it. The arguments are those of check and
-    resolve as they do there. Only what such a check needs is read by mypy: class links for a class diagram whose
-    source is mypy (or with the cross-check); for the other kinds the graph is built with our own reader's class links
-    alone. Everything else is read whatever the kind, as graph.build does."""
-    from .graph import build                # only here: under check_facts="direct" the graph module is never loaded
-    if kind not in ("class", "module", "state"):
-        raise ValueError(f"kind must be 'class', 'module' or 'state', not {kind!r}")
-    types = reader.types_mode(state_types)
-    net = label_doubt = None                # for a class or module diagram: as the environment says, as build resolves them
-    sources: tuple = ("ast",)
-    if kind == "class":
-        _, source, cross_check, _, _, _ = _class_settings(None, facts, cross_check, None, None)
-        if source == "mypy" or cross_check:
-            sources = ("ast", "mypy")
-    elif kind == "state":
-        rule, net = _state_settings(state_cannot_confirm, state_safety_net)
-        label_doubt = _label_setting(rule, state_label_doubt)
-    return build(package_dir, types=types, safety_net=net, sources=sources, label_doubt=label_doubt)
-
-
-def _fitting(graph, package_dir: str | Path, types: str, mypy: bool = False, net: str | None = None, label_doubt: str | None = None):
-    """The graph a check under check_facts="graph" takes its facts from: the one handed in, after checking that it
-    fits this check, or a new one. mypy: the check needs mypy's class links. net, label_doubt: for a state diagram."""
+def _given(graph, kind: str, package_dir: str | Path, types: str, mypy: bool = False, net: str | None = None, label_doubt: str | None = None):
+    """Run 37: the graph a check under check_facts="graph" takes its facts from: the one handed in, after checking that
+    it fits this check (_fits; GraphDoesNotFit when it does not). This module does not import the graph module, so it
+    cannot build a graph: with no graph handed in the check stops here with a GraphNotGiven. The error carries what a
+    fitting graph must be built under ("needs": the kind of diagram, the Run 27 switch, whether mypy's class links are
+    needed, and for a state diagram the safety net and the label rule, all as this check resolved them), which is how
+    graphcheck learns it. Both errors are raised at the very place where the graph was built or tested before Run 37,
+    so every refusal that came earlier still comes first."""
     if graph is None:
-        from .graph import build            # only here: under check_facts="direct" the graph module is never loaded
-        return build(package_dir, types=types, safety_net=net, sources=("ast", "mypy") if mypy else ("ast",), label_doubt=label_doubt)
-    from .graph import _SWITCHES
+        raise GraphNotGiven('check_facts is "graph", and no graph was given. spectracer.check does not build fact graphs: '
+                            "call spectracer.graphcheck.check with the same arguments (or run python -m spectracer.graphcheck), "
+                            "or hand in a graph built with spectracer.graphcheck.graph_for.",
+                            {"kind": kind, "types": types, "mypy": mypy, "net": net, "label_doubt": label_doubt})
+    return _fits(graph, package_dir, types, mypy, net, label_doubt)
+
+
+def _fits(graph, package_dir: str | Path, types: str, mypy: bool = False, net: str | None = None, label_doubt: str | None = None):
+    """The test that a fact graph handed in fits a check: it gives the graph back, or raises GraphDoesNotFit and says
+    what differs. This is the one writing of the test (the statements of Run 35's _fitting); the check itself calls it
+    for every graph it is handed, and graphcheck calls it too. The graph must be of a package of this folder's name,
+    built under this check's settings (the Run 27 switch; for a state diagram the safety net and the label rule),
+    under the SPECTRACER_* variables as they are set now, and hold the source of class links the check needs (mypy:
+    the check needs mypy's class links). All of it is read off the graph itself: its root, its settings, and
+    environment_now(), which gives the variables as they are now in the form the graph kept them in at build; the
+    graph module is not imported. Not tested, and the caller's part: that the files are as they were at build."""
     wrong = []
     name = Path(package_dir).resolve().name
     if graph.root != name:
@@ -466,14 +455,14 @@ def _fitting(graph, package_dir: str | Path, types: str, mypy: bool = False, net
     for key, value in wanted.items():
         if graph.settings.get(key) != value:
             wrong.append(f"it was built with {key} {graph.settings.get(key)!r}, and this check runs with {value!r}")
-    now = {k: os.environ[k] for k in _SWITCHES if os.environ.get(k)}
+    now = graph.environment_now()
     if graph.settings.get("environment") != now:
         wrong.append(f"it was built with the environment {graph.settings.get('environment')!r}, and this check runs with {now!r}")
     for source in ("ast", "mypy") if mypy else ("ast",):
         if source not in graph.settings.get("sources", []):
             wrong.append(f"it was built without the class links of {source!r}")
     if wrong:
-        raise GraphDoesNotFit("the graph given does not fit this check: " + "; ".join(wrong) + ". Build one with check.graph_for.")
+        raise GraphDoesNotFit("the graph given does not fit this check: " + "; ".join(wrong) + ". Build one with spectracer.graphcheck.graph_for.")
     return graph
 
 
@@ -502,14 +491,23 @@ def _check(diagram, package_dir: str | Path, uses: str | None, facts: str | None
     uses, facts, cross_check, record, rule, chosen = _class_settings(uses, facts, cross_check, record, rule)
     try:
         return _check_classes(diagram, package_dir, uses, facts, cross_check, record, notation, rule, types, complete, check_facts, graph)
+    except GraphNotGiven as need:           # Run 37: for graphcheck, should mypy turn out to be missing when it builds the graph
+        need.needs["class_links"] = (facts, chosen)
+        raise
     except MypyUnavailable as error:        # never a silent fall-back: say why mypy was needed, and both ways out
-        if facts == "mypy":
-            why = "" if chosen else "mypy is the default source of class links for a class diagram. "
-            out = ('Or read class links with Spec Tracer\'s own extractor instead: set SPECTRACER_FACTS=ast, '
-                   'or pass facts="ast" to check().')
-        else:
-            why, out = "The cross-check compares the extractor with mypy. ", "Or leave the cross-check out."
-        raise MypyUnavailable(f"{why}{error} {out}") from error
+        raise _mypy_needed(error, facts, chosen) from error
+
+
+def _mypy_needed(error: MypyUnavailable, facts: str, chosen: str | None) -> MypyUnavailable:
+    """The error for a class-diagram check that needs mypy where mypy cannot be used: why it was needed, and both ways
+    out. facts, chosen: the source of class links as resolved, and as the caller or the environment chose it."""
+    if facts == "mypy":
+        why = "" if chosen else "mypy is the default source of class links for a class diagram. "
+        out = ('Or read class links with Spec Tracer\'s own extractor instead: set SPECTRACER_FACTS=ast, '
+               'or pass facts="ast" to check().')
+    else:
+        why, out = "The cross-check compares the extractor with mypy. ", "Or leave the cross-check out."
+    return MypyUnavailable(f"{why}{error} {out}")
 
 
 def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "all",
@@ -520,7 +518,7 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
     defines) only under the rule "fine", as before."""
     needs_mypy = source == "mypy" or cross_check
     if check_facts == "graph":
-        graph = _fitting(graph, package_dir, types, mypy=needs_mypy)
+        graph = _given(graph, "class", package_dir, types, mypy=needs_mypy)
         own = graph.class_facts("ast")
         from_mypy = graph.class_facts("mypy") if needs_mypy else None
         mods = graph.module_facts() if uses != "annotations" else None
@@ -533,14 +531,13 @@ def _check_classes(diagram: ClassDiagram, package_dir: str | Path, uses: str = "
     return _class_result(diagram, own, from_mypy, mods, members, uses, source, cross_check, record, notation, rule, complete)
 
 
-def _class_result(diagram: ClassDiagram, own: dict, from_mypy: dict | None, mods: dict | None, members: dict | None,
-                  uses: str = "all", source: str = "ast", cross_check: bool = False, record: str = "all",
-                  notation: str = "mermaid", rule: str = "coarse", complete: str = "off") -> dict:
-    """Facts in, lists out, for a class diagram: no file of the package is read here. own: the class links our own
-    extractor gave; from_mypy: those mypy gave (None when not asked for); mods: the result of the modules reader (None
-    under uses="annotations"); members: class id -> the names it defines (None under the rule "coarse")."""
-    facts = own if source == "ast" else from_mypy
-    compared = differences(own, from_mypy) if cross_check else None
+def _class_lists(diagram: ClassDiagram, facts: dict, mods: dict | None, members: dict | None, uses: str = "all",
+                 notation: str = "mermaid", rule: str = "coarse") -> tuple:
+    """Run 37: the lists for the Lean checker for a class diagram, and nothing else: the Lean checker is not asked.
+    This is the one writing of these lists; _class_result and the graph's cut_class both get them here.
+    facts: the class links of the source in use (changed here as before: under uses="annotations" its "uses" list is
+    cut down to annotations); mods, members: as for _class_result. Returns (the lists, the doubts by kind of link
+    and class, the split of the finer rule or None under "coarse")."""
     # Where a link from a class could be hiding, by kind of link: class -> the places.
     doubt: dict[str, dict[str, list[str]]] = {"inherits": {}, "uses": {}}
     # The same doubts about "uses" links, each with the kind of link it could hide (the finer rule, Run 17).
@@ -584,6 +581,18 @@ def _class_result(diagram: ClassDiagram, own: dict, from_mypy: dict | None, mods
         split = hiding.Split(hide, payload["code"]["classes"], [tuple(e) for e in payload["code"]["inherits"]], members)
         payload["uncertain"]["uses"] = split.anything
         payload["uncertain"]["usesPairs"] = split.pairs
+    return payload, doubt, split
+
+
+def _class_result(diagram: ClassDiagram, own: dict, from_mypy: dict | None, mods: dict | None, members: dict | None,
+                  uses: str = "all", source: str = "ast", cross_check: bool = False, record: str = "all",
+                  notation: str = "mermaid", rule: str = "coarse", complete: str = "off") -> dict:
+    """Facts in, lists out, for a class diagram: no file of the package is read here. own: the class links our own
+    extractor gave; from_mypy: those mypy gave (None when not asked for); mods: the result of the modules reader (None
+    under uses="annotations"); members: class id -> the names it defines (None under the rule "coarse")."""
+    facts = own if source == "ast" else from_mypy
+    compared = differences(own, from_mypy) if cross_check else None
+    payload, doubt, split = _class_lists(diagram, facts, mods, members, uses, notation, rule)
     findings = _lean(_asked(payload, payload["code"]["classes"], complete))
     unsure = findings["cannotConfirmUses"]
     why_uses = None if split is None else [{"edge": e, "because": split.reasons(*e)} for e in unsure]
@@ -637,14 +646,16 @@ def _check_modules(diagram: ModuleDiagram, package_dir: str | Path, types: str =
                    check_facts: str = "direct", graph=None) -> dict:
     """The part that fetches the facts for a module diagram: from the modules reader or from a fact graph."""
     if check_facts == "graph":
-        facts = _fitting(graph, package_dir, types).module_facts()
+        facts = _given(graph, "module", package_dir, types).module_facts()
     else:
         facts = extract_modules(package_dir, types=types)
     return _module_result(diagram, facts, complete)
 
 
-def _module_result(diagram: ModuleDiagram, facts: dict, complete: str = "off") -> dict:
-    """Facts in, lists out, for a module diagram: no file of the package is read here. facts: the modules reader's result."""
+def _module_lists(diagram: ModuleDiagram, facts: dict) -> tuple:
+    """Run 37: the lists for the Lean checker for a module diagram, and nothing else: the Lean checker is not asked.
+    The one writing of these lists; _module_result and the graph's cut_module both get them here.
+    Returns (the lists, module -> why its imports are uncertain)."""
     ids = [m["id"] for m in facts["modules"]]
     bind = _binder("module", ids)
     bound = {n: bind(diagram.full_names.get(n, n)) for n in diagram.nodes}
@@ -656,6 +667,13 @@ def _module_result(diagram: ModuleDiagram, facts: dict, complete: str = "off") -
         "code": {"classes": ids, "inherits": [], "uses": [[e["from"], e["to"]] for e in facts["imports"]]},
         "uncertain": {"inherits": [], "uses": sorted(doubt)},
     }
+    return payload, doubt
+
+
+def _module_result(diagram: ModuleDiagram, facts: dict, complete: str = "off") -> dict:
+    """Facts in, lists out, for a module diagram: no file of the package is read here. facts: the modules reader's result."""
+    payload, doubt = _module_lists(diagram, facts)
+    ids = payload["code"]["classes"]
     findings = _lean(_asked(payload, ids, complete))
     where = {(e["from"], e["to"]): f'{e["file"]}:{e["line"]}' for e in facts["imports"]}
     return _completeness({
@@ -685,7 +703,7 @@ def _check_states(diagram: StateDiagram, package_dir: str | Path, notation: str 
                               "a state diagram must name its subject in a title block, as 'title: Class.field'")
     label_doubt = _label_setting(rule, label_doubt)
     if check_facts == "graph":
-        graph = _fitting(graph, package_dir, types, net=net, label_doubt=label_doubt)
+        graph = _given(graph, "state", package_dir, types, net=net, label_doubt=label_doubt)
         found = [_two_names(m) for m in graph.machines()]
         skipped = graph.skipped_files
     else:
@@ -704,6 +722,92 @@ def _two_names(machine: dict) -> dict:
         if len(other) == 1:
             machine = {**machine, "field": _Field(machine["field"], other[0])}
     return machine
+
+
+def _arrow(a: str, b: str) -> str:
+    return f"{a} --> {b}"
+
+
+def _state_link(s: str) -> list[str]:
+    """Run 21: a drawn or real state as a link of the "inherits" channel (see the module notes)."""
+    return [f"state\n{json.dumps(s)}", "state\n"]
+
+
+def _label_link(a: str, b: str, m: str) -> list[str]:
+    """Run 21: a method label as a link of the "inherits" channel (see the module notes)."""
+    return [f"label\n{json.dumps([a, b, m])}", f"method\n{json.dumps(m)}"]
+
+
+def _state_lists(diagram: StateDiagram, machine: dict, rule: str = "all", label_doubt: str = "narrow", start: str = START) -> tuple:
+    """Run 37: the lists for the Lean checker for a state diagram, and nothing else: the Lean checker is not asked.
+    The one writing of these lists; _state_result and the graph's cut_state both get them here.
+    machine: the one state machine the diagram is about, already found. start: the start marker (a graph hands in its
+    own). Returns (the lists; the diagram as it was read, with every drawn second name of a state replaced by the
+    state; those second names; the reasons for doubt, one per "unknown" entry; the unvouched transitions as
+    (from, to, method); and, under the rule "all", the drawn labels with their links and the unknown entries that
+    could be behind each, None for both under "arrows")."""
+    other_names = {drawn: state for drawn, state in machine.get("aliases", {}).items()
+                   if drawn in diagram.states + [name for l in diagram.method_labels for name in (l["from"], l["to"])]}
+    if other_names:                     # Run 27: a drawn second name of an Enum member is read as the state it names
+        same = lambda name: other_names.get(name, name)
+        diagram = StateDiagram(subject=diagram.subject, states=_unique_text(same(s) for s in diagram.states),
+                               initial=_unique_text(same(s) for s in diagram.initial),
+                               transitions=[tuple(t) for t in _unique([same(a), same(b)] for a, b in diagram.transitions)],
+                               method_labels=[dict(l, **{"from": same(l["from"]), "to": same(l["to"])}) for l in diagram.method_labels],
+                               unchecked_labels=diagram.unchecked_labels)
+    arrow = _arrow
+    drawn_start = [start] if diagram.initial else []
+    doubt = [f'{u["kind"]} {u["text"]!r} ({u["file"]}:{u["line"]})' for u in machine["unknown"]]
+    payload = {
+        "diagram": {
+            "classes": diagram.states + drawn_start,
+            "uses": [list(t) for t in diagram.transitions] + [[start, s] for s in diagram.initial],
+            "inherits": [[arrow(l["from"], l["to"]), l["label"]] for l in diagram.method_labels],
+        },
+        "code": {
+            "classes": machine["states"] + [start],
+            "uses": sorted({(t["from"], t["to"]) for t in machine["transitions"]}) + [(start, s) for s in machine["initial"]],
+            "inherits": [[arrow(t["from"], t["to"]), t["method"]] for t in machine["transitions"]],
+        },
+        "uncertain": {"inherits": [], "uses": machine["states"] + [start] if doubt else []},
+    }
+    # Run 25: the transitions the code analysis could not vouch for (none with the safety net off) are not facts for Lean.
+    facts = machine["transitions"]
+    shaky = {(u["from"], u["to"], u["method"]) for u in machine.get("unvouched", [])}
+    if shaky:
+        if not doubt:
+            raise RuntimeError("the state machine lists unvouched transitions with no unknown entry to explain them")
+        facts = [t for t in facts if (t["from"], t["to"], t["method"]) not in shaky]
+        drawn_pairs = {tuple(t) for t in diagram.transitions} | {(start, s) for s in diagram.initial}
+        sure_pairs = {(t["from"], t["to"]) for t in facts} | {(start, s) for s in machine["initial"] if (start, s, "__init__") not in shaky}
+        # a pair with no sure transition behind it is withheld when it is drawn (so it cannot be confirmed), and kept
+        # when it is not drawn (so it is still reported as an omission, as before: the code may make it)
+        held_back = drawn_pairs - sure_pairs
+        payload["code"]["uses"] = [e for e in payload["code"]["uses"] if tuple(e) not in held_back]
+        payload["code"]["inherits"] = [[arrow(t["from"], t["to"]), t["method"]] for t in facts]
+    payload["code"]["uses"] = [list(e) for e in payload["code"]["uses"]]
+    drawn_labels = could = None
+    if rule == "all":           # Run 21: labels and states can be "cannot confirm"; Lean decides from these lists
+        drawn_names = diagram.states + [l[key] for l in diagram.method_labels for key in ("from", "to", "label")]
+        if any("\n" in name for name in drawn_names):
+            raise ValueError("a state or method name in a diagram cannot hold a line break")
+        unread = [name for name in machine.get("unread_members", []) if name not in machine["states"]]
+        possible = machine["states"] + [start] + unread             # states that exist or may exist
+        state_link, label_link = _state_link, _label_link
+        drawn_labels = [(label_link(l["from"], l["to"], l["label"]), l) for l in diagram.method_labels]
+        own = machine.get("own_writes") if label_doubt == "narrow" else None      # Run 30; None: every entry is read as before
+        could = [_could_be(l["label"], machine["unknown"], l["to"], own) for _, l in drawn_labels]
+        payload["diagram"]["inherits"] = [link for link, _ in drawn_labels] + [state_link(s) for s in diagram.states]
+        payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in facts]
+                                       + [state_link(s) for s in machine["states"]])
+        payload["code"]["classes"] = _unique_text(
+            possible + [state_link(s)[0] for s in machine["states"] + unread] + ["state\n"]
+            + [link[1] for link, _ in drawn_labels]
+            + [link[0] for link, l in drawn_labels if l["from"] in possible and l["to"] in possible])
+        payload["uncertain"] = {
+            "inherits": _unique_text([state_link(s)[0] for s in unread] + [link[0] for (link, _), why in zip(drawn_labels, could) if why]),
+            "uses": possible if doubt or unread else []}
+    return payload, diagram, other_names, doubt, shaky, drawn_labels, could
 
 
 def _state_result(diagram: StateDiagram, found: list[dict], typed: bool, skipped, rule: str = "all", net: str = "on",
@@ -726,70 +830,11 @@ def _state_result(diagram: StateDiagram, found: list[dict], typed: bool, skipped
     if len(machines) != 1:
         raise SubjectNotFound(f"{len(machines)} state fields in the code match {diagram.subject!r}")
     machine = machines[0]
-    other_names = {drawn: state for drawn, state in machine.get("aliases", {}).items()
-                   if drawn in diagram.states + [name for l in diagram.method_labels for name in (l["from"], l["to"])]}
-    if other_names:                     # Run 27: a drawn second name of an Enum member is read as the state it names
-        same = lambda name: other_names.get(name, name)
-        diagram = StateDiagram(subject=diagram.subject, states=_unique_text(same(s) for s in diagram.states),
-                               initial=_unique_text(same(s) for s in diagram.initial),
-                               transitions=[tuple(t) for t in _unique([same(a), same(b)] for a, b in diagram.transitions)],
-                               method_labels=[dict(l, **{"from": same(l["from"]), "to": same(l["to"])}) for l in diagram.method_labels],
-                               unchecked_labels=diagram.unchecked_labels)
-    arrow = lambda a, b: f"{a} --> {b}"
-    drawn_start = [START] if diagram.initial else []
-    doubt = [f'{u["kind"]} {u["text"]!r} ({u["file"]}:{u["line"]})' for u in machine["unknown"]]
-    payload = {
-        "diagram": {
-            "classes": diagram.states + drawn_start,
-            "uses": [list(t) for t in diagram.transitions] + [[START, s] for s in diagram.initial],
-            "inherits": [[arrow(l["from"], l["to"]), l["label"]] for l in diagram.method_labels],
-        },
-        "code": {
-            "classes": machine["states"] + [START],
-            "uses": sorted({(t["from"], t["to"]) for t in machine["transitions"]}) + [(START, s) for s in machine["initial"]],
-            "inherits": [[arrow(t["from"], t["to"]), t["method"]] for t in machine["transitions"]],
-        },
-        "uncertain": {"inherits": [], "uses": machine["states"] + [START] if doubt else []},
-    }
-    # Run 25: the transitions the code analysis could not vouch for (none with the safety net off) are not facts for Lean.
-    facts = machine["transitions"]
-    shaky = {(u["from"], u["to"], u["method"]) for u in machine.get("unvouched", [])}
-    if shaky:
-        if not doubt:
-            raise RuntimeError("the state machine lists unvouched transitions with no unknown entry to explain them")
-        facts = [t for t in facts if (t["from"], t["to"], t["method"]) not in shaky]
-        drawn_pairs = {tuple(t) for t in diagram.transitions} | {(START, s) for s in diagram.initial}
-        sure_pairs = {(t["from"], t["to"]) for t in facts} | {(START, s) for s in machine["initial"] if (START, s, "__init__") not in shaky}
-        # a pair with no sure transition behind it is withheld when it is drawn (so it cannot be confirmed), and kept
-        # when it is not drawn (so it is still reported as an omission, as before: the code may make it)
-        held_back = drawn_pairs - sure_pairs
-        payload["code"]["uses"] = [e for e in payload["code"]["uses"] if tuple(e) not in held_back]
-        payload["code"]["inherits"] = [[arrow(t["from"], t["to"]), t["method"]] for t in facts]
-    payload["code"]["uses"] = [list(e) for e in payload["code"]["uses"]]
+    payload, diagram, other_names, doubt, shaky, drawn_labels, could = _state_lists(diagram, machine, rule, label_doubt)
+    findings = _lean(_asked(payload, machine["states"], complete))
+    arrow, state_link = _arrow, _state_link
     said = {id(u): d for u, d in zip(machine["unknown"], doubt)}
     wrong_labels = None
-    if rule == "all":           # Run 21: labels and states can be "cannot confirm"; Lean decides from these lists
-        drawn_names = diagram.states + [l[key] for l in diagram.method_labels for key in ("from", "to", "label")]
-        if any("\n" in name for name in drawn_names):
-            raise ValueError("a state or method name in a diagram cannot hold a line break")
-        unread = [name for name in machine.get("unread_members", []) if name not in machine["states"]]
-        possible = machine["states"] + [START] + unread             # states that exist or may exist
-        state_link = lambda s: [f"state\n{json.dumps(s)}", "state\n"]
-        label_link = lambda a, b, m: [f"label\n{json.dumps([a, b, m])}", f"method\n{json.dumps(m)}"]
-        drawn_labels = [(label_link(l["from"], l["to"], l["label"]), l) for l in diagram.method_labels]
-        own = machine.get("own_writes") if label_doubt == "narrow" else None      # Run 30; None: every entry is read as before
-        could = [_could_be(l["label"], machine["unknown"], l["to"], own) for _, l in drawn_labels]
-        payload["diagram"]["inherits"] = [link for link, _ in drawn_labels] + [state_link(s) for s in diagram.states]
-        payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in facts]
-                                       + [state_link(s) for s in machine["states"]])
-        payload["code"]["classes"] = _unique_text(
-            possible + [state_link(s)[0] for s in machine["states"] + unread] + ["state\n"]
-            + [link[1] for link, _ in drawn_labels]
-            + [link[0] for link, l in drawn_labels if l["from"] in possible and l["to"] in possible])
-        payload["uncertain"] = {
-            "inherits": _unique_text([state_link(s)[0] for s in unread] + [link[0] for (link, _), why in zip(drawn_labels, could) if why]),
-            "uses": possible if doubt or unread else []}
-    findings = _lean(_asked(payload, machine["states"], complete))
     if rule == "all":
         label_of = {tuple(link): [arrow(l["from"], l["to"]), l["label"]] for link, l in drawn_labels}
         state_of = {tuple(state_link(s)): s for s in diagram.states}
@@ -860,14 +905,17 @@ def _state_result(diagram: StateDiagram, found: list[dict], typed: bool, skipped
     return _completeness(result, findings, complete)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, run=None, command: str = "spectracer.check") -> int:
+    """The check command. run, command (Run 37): the function that checks and the name in the usage line; graphcheck's
+    command hands in its own. With SPECTRACER_CHECK_FACTS=graph this module's own command cannot build the graph: it
+    prints the GraphNotGiven message, which names spectracer.graphcheck, and returns 2."""
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 2:
-        print("usage: python -m spectracer.check <diagram.mmd or diagram.puml> <package-directory>", file=sys.stderr)
+        print(f"usage: python -m {command} <diagram.mmd or diagram.puml> <package-directory>", file=sys.stderr)
         return 2
     try:
-        result = check(Path(argv[0]).read_text(encoding="utf-8"), argv[1])
-    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError, MypyUnavailable) as error:
+        result = (run or check)(Path(argv[0]).read_text(encoding="utf-8"), argv[1])
+    except (DiagramError, AmbiguousName, SubjectNotFound, FileNotFoundError, MypyUnavailable, GraphNotGiven) as error:
         print(f"spectracer: {error}", file=sys.stderr)
         return 2
     json.dump(result, sys.stdout, indent=2)

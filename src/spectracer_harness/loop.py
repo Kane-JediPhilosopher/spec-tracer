@@ -44,7 +44,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
-from spectracer.check import GraphDoesNotFit, GraphError, check, facts_mode, graph_for
+from spectracer.graphcheck import GraphDoesNotFit, GraphError, check, facts_mode, graph_for     # Run 37: the check through graphcheck, which builds the graph
 
 Drawer = Callable[[str], str]
 ROUNDS = 5                      # the cap accepted on 2026-12-21

@@ -1,8 +1,10 @@
 """The fact graph: one store of what the readers of a package produce (Run 31, first half).
 
 Until Run 35 nothing used this module. Since Run 35 the check can take its facts from a graph, behind a switch that
-is off by default (check_facts="graph", see check.py); check.py imports this module only then, inside the function
-that needs it. No other module imports this one. It was built so that the check, the look-ahead, the pre-flight pass
+is off by default (check_facts="graph", see check.py). Since Run 37 check.py does not import this module: it is handed a
+graph, and graphcheck.py, the one module that imports this one, builds it (inside the functions that need it, so the
+graph module is loaded only under "graph"). This module imports check.py, inside its three cut functions only (see the
+cuts below). It was built so that the check, the look-ahead, the pre-flight pass
 and the reports can all ask one thing, and so that the two sides of the tool (class links, state fields)
 can no longer disagree unseen about which classes exist.
 
@@ -81,13 +83,22 @@ The cuts rebuild, from the graph alone, what the check uses today:
       each reader's result as that reader gave it (build() checks this before it returns the graph)
   cut_class(diagram, ...), cut_module(diagram), cut_state(diagram, ...)
       the three lists (diagram, code, uncertain) that check.py sends to the Lean checker for a diagram.
-      They repeat the encoding written in check.py as of Run 29 (commit d48d244); tests/test_graph.py holds
-      the two equal. A diagram is the object the diagram parsers give; it is only read.
-      The check does not use the cuts (Run 35): under check_facts="graph" it asks the graph for the readers' results
-      (the five methods above) and encodes them with its own code, the same code it uses for facts read directly.
-      The cuts stay a second, separate writing of the encoding, and tests/test_check_facts.py holds what the check
-      sends to the Lean checker under "graph" equal to them. The label rule (_could_be) and the error classes are no
-      longer copies: their one home is rules.py.
+      A diagram is the object the diagram parsers give; it is only read.
+      Since Run 37 the cuts hold no encoding of their own. Until then they repeated the encoding written in check.py
+      (as of Run 29, commit d48d244) and tests held the two equal. Now each cut takes the facts out of the graph (the
+      methods above), hands them to the one function of check.py that writes the lists (_class_lists, _module_lists,
+      _state_lists, the same code every verdict goes through, under "direct" and under "graph") and returns what it
+      gives. Nothing is asked of the Lean checker. What is still written here: the checks of a cut's own arguments,
+      which state machine a subject names (machine_for: a field behind a property is found under either name), and
+      the names of the errors (a cut raises the graph's AmbiguousDrawnName, SubjectNotInGraph and GraphError where the
+      check's code raises AmbiguousName, a RuntimeError or a ValueError; the words are the check's).
+      check.py is imported inside the three cuts only, so that this module loads, and a graph is built, saved, loaded
+      and asked, without the check being loaded. check.py does not import this module at all (since Run 37; graph_for
+      is in graphcheck.py, which imports both), so there is no circle of imports. The test that a graph fits a check
+      is in check.py (_fits); it reads root and settings off the graph it is handed, and asks it environment_now().
+      The check itself does not use the cuts: under check_facts="graph" it asks the graph it is handed for the
+      readers' results and goes through the same functions. The label rule (_could_be), the error classes and, since
+      Run 37, the three small helpers (_binder, _unique, _unique_text) have one home, rules.py.
 """
 from __future__ import annotations
 
@@ -101,6 +112,8 @@ from pathlib import Path
 # those very objects, importable from here as before.
 from .rules import (AmbiguousDrawnName, GraphError, SubjectNotInGraph,              # noqa: F401
                     _BY_ITS_METHOD, _LABEL_DOUBT, _NARROWED, _NEVER_A_METHOD, _could_be)
+# Run 37: the three small helpers moved to rules.py as well, and the cuts need the check's name for an ambiguous name.
+from .rules import AmbiguousName, _binder, _unique, _unique_text                   # noqa: F401
 
 SCHEMA = 1
 READ, UNPROVED, UNVOUCHED, UNKNOWN = "read", "unproved", "unvouched", "unknown"
@@ -239,6 +252,12 @@ class Graph:
     @classmethod
     def load(cls, path: str | Path) -> "Graph":
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    def environment_now(self) -> dict:
+        """Run 37: the SPECTRACER_* variables the readers obey, as they are set at this moment, in the form
+        settings["environment"] holds them as they were at build. A check compares the two (check._fits): check.py
+        does not import this module, so it asks the graph it was handed."""
+        return {k: os.environ[k] for k in _SWITCHES if os.environ.get(k)}
 
     # ---- queries ----
 
@@ -492,68 +511,31 @@ class Graph:
         return out
 
     # ---- the cuts: what check.py sends to the Lean checker, from the graph alone ----
+    # Run 37: the lists are written by check.py alone (_class_lists, _module_lists, _state_lists: the code behind every
+    # verdict). A cut hands that code the facts out of this graph and returns its lists; nothing is encoded here.
+    # check.py is imported inside each cut, so this module still loads, builds, saves and answers without it.
 
     def cut_class(self, diagram, source: str = "mypy", uses: str = "all", rule: str = "fine", notation: str = "mermaid") -> dict:
-        """The lists for a class diagram (check._check_classes). source: "mypy" or "ast"; uses: "all" or
+        """The lists for a class diagram (check._class_lists). source: "mypy" or "ast"; uses: "all" or
         "annotations"; rule: "fine" or "coarse" (the cannot_confirm switch of the check)."""
-        from . import hiding                    # kind_of and Split only work on the lists given to them; nothing is read
+        from .check import _class_lists
         if uses not in ("all", "annotations") or rule not in ("fine", "coarse"):
             raise GraphError(f"not a setting of the check: {(uses, rule)!r}")
         facts = self.class_facts(source)
-        doubt: dict[str, dict[str, list[str]]] = {"inherits": {}, "uses": {}}
-        hide: dict[str, list[dict]] = {}
-        for u in facts["unknown"]:
-            if uses == "annotations" and u.get("via") == "reference":
-                continue
-            said = f'{u.get("why", "unresolved name")} {u["text"]!r} ({u["file"]}:{u["line"]})'
-            doubt[u["kind"]].setdefault(u["from"], []).append(said)
-            if u["kind"] == "uses":
-                hide.setdefault(u["from"], []).append({"doubt": said, **hiding.kind_of(u)})
-        if uses == "annotations":
-            facts["uses"] = [e for e in facts["uses"] if e["via"] == "annotation"]
-        else:
-            mods = self.module_facts()
-            owner = {f["id"]: f["class"] for f in mods["functions"]}
-            for call in mods["unresolved_calls"]:
-                if owner.get(call["from"]):
-                    said = f'unresolved call {call["text"]!r} ({call["file"]}:{call["line"]})'
-                    doubt["uses"].setdefault(owner[call["from"]], []).append(said)
-                    hide.setdefault(owner[call["from"]], []).append({"doubt": said, **{k: call[k] for k in ("hide", "member") if k in call}})
-        bind = _binder("class", [c["id"] for c in facts["classes"]], notation)
-        bound = {name: bind(diagram.full_names.get(name, name)) for name in diagram.classes}
-        drawn_uses = _unique([bound[a], bound[b]] for a, b in diagram.uses)
-        payload = {
-            "diagram": {
-                "classes": [bound[c] for c in diagram.classes],
-                "inherits": _unique([bound[a], bound[b]] for a, b in diagram.inherits),
-                "uses": drawn_uses,
-            },
-            "code": {
-                "classes": [c["id"] for c in facts["classes"]],
-                "inherits": [[e["from"], e["to"]] for e in facts["inherits"] if e["internal"]],
-                "uses": [[e["from"], e["to"]] for e in facts["uses"]
-                         if not e.get("redundant") or [e["from"], e["to"]] in drawn_uses],
-            },
-            "uncertain": {kind: sorted(doubt[kind]) for kind in ("inherits", "uses")},
-        }
-        if rule == "fine":
-            split = hiding.Split(hide, payload["code"]["classes"], [tuple(e) for e in payload["code"]["inherits"]], self.members())
-            payload["uncertain"]["uses"] = split.anything
-            payload["uncertain"]["usesPairs"] = split.pairs
-        return payload
+        mods = self.module_facts() if uses != "annotations" else None      # as the check: call sites count only under "all"
+        members = self.members() if rule == "fine" else None
+        try:
+            return _class_lists(diagram, facts, mods, members, uses, notation, rule)[0]
+        except AmbiguousName as error:          # the check's error, under the name a cut has always given it
+            raise AmbiguousDrawnName(str(error)) from None
 
     def cut_module(self, diagram) -> dict:
-        """The lists for a module diagram (check._check_modules)."""
-        facts = self.module_facts()
-        ids = [m["id"] for m in facts["modules"]]
-        bind = _binder("module", ids)
-        bound = {n: bind(diagram.full_names.get(n, n)) for n in diagram.nodes}
-        doubt = {d["from"] for d in facts["dynamic_imports"]}
-        return {
-            "diagram": {"classes": [bound[n] for n in diagram.nodes], "inherits": [], "uses": _unique([bound[a], bound[b]] for a, b in diagram.imports)},
-            "code": {"classes": ids, "inherits": [], "uses": [[e["from"], e["to"]] for e in facts["imports"]]},
-            "uncertain": {"inherits": [], "uses": sorted(doubt)},
-        }
+        """The lists for a module diagram (check._module_lists)."""
+        from .check import _module_lists
+        try:
+            return _module_lists(diagram, self.module_facts())[0]
+        except AmbiguousName as error:
+            raise AmbiguousDrawnName(str(error)) from None
 
     def machine_for(self, subject: str | None) -> dict:
         """The one state machine a subject "Class.field" names. A field behind a property is found under either name."""
@@ -567,10 +549,12 @@ class Graph:
         return found[0]
 
     def cut_state(self, diagram, rule: str = "all", label_doubt: str | None = None) -> dict:
-        """The lists for a state diagram (check._check_states). rule: "all" or "arrows" (the state_cannot_confirm
+        """The lists for a state diagram (check._state_lists). rule: "all" or "arrows" (the state_cannot_confirm
         switch). The safety net is as the graph was built: settings["safety_net"].
         label_doubt: the Run 30 switch, "narrow" or "any"; by default as the graph was built (settings["label_doubt"]).
-        A graph built under "any" does not hold what "narrow" needs, so asking it for "narrow" is refused."""
+        A graph built under "any" does not hold what "narrow" needs, so asking it for "narrow" is refused.
+        The state machine is found here (machine_for), and the start marker is the graph's own (settings["start"])."""
+        from .check import _state_lists
         if rule not in ("all", "arrows"):
             raise GraphError(f"state_cannot_confirm must be 'all' or 'arrows', not {rule!r}")
         built = self.settings.get("label_doubt", "any")
@@ -579,101 +563,15 @@ class Graph:
             raise GraphError(f"label_doubt must be one of {_LABEL_DOUBT}, not {label_doubt!r}")
         if label_doubt == "narrow" and built != "narrow":
             raise GraphError('this graph was built with label_doubt "any"; build it with "narrow" to cut under that rule')
-        if rule != "all":           # as check._check_states: labels are never uncertain under "arrows"
-            label_doubt = "any"
         machine = self.machine_for(diagram.subject)
-        start = self.settings["start"]
-        states, initial, labels = list(diagram.states), list(diagram.initial), [dict(l) for l in diagram.method_labels]
-        transitions = [tuple(t) for t in diagram.transitions]
-        other_names = {drawn: state for drawn, state in machine.get("aliases", {}).items()
-                       if drawn in states + [name for l in labels for name in (l["from"], l["to"])]}
-        if other_names:
-            same = lambda name: other_names.get(name, name)
-            states, initial = _unique_text(same(s) for s in states), _unique_text(same(s) for s in initial)
-            transitions = [tuple(t) for t in _unique([same(a), same(b)] for a, b in transitions)]
-            labels = [dict(l, **{"from": same(l["from"]), "to": same(l["to"])}) for l in labels]
-        arrow = lambda a, b: f"{a} --> {b}"
-        drawn_start = [start] if initial else []
-        doubt = [f'{u["kind"]} {u["text"]!r} ({u["file"]}:{u["line"]})' for u in machine["unknown"]]
-        payload = {
-            "diagram": {
-                "classes": states + drawn_start,
-                "uses": [list(t) for t in transitions] + [[start, s] for s in initial],
-                "inherits": [[arrow(l["from"], l["to"]), l["label"]] for l in labels],
-            },
-            "code": {
-                "classes": machine["states"] + [start],
-                "uses": sorted({(t["from"], t["to"]) for t in machine["transitions"]}) + [(start, s) for s in machine["initial"]],
-                "inherits": [[arrow(t["from"], t["to"]), t["method"]] for t in machine["transitions"]],
-            },
-            "uncertain": {"inherits": [], "uses": machine["states"] + [start] if doubt else []},
-        }
-        facts = machine["transitions"]
-        shaky = {(u["from"], u["to"], u["method"]) for u in machine.get("unvouched", [])}
-        if shaky:
-            if not doubt:
-                raise GraphError("the state machine lists unvouched transitions with no unknown entry to explain them")
-            facts = [t for t in facts if (t["from"], t["to"], t["method"]) not in shaky]
-            drawn_pairs = set(transitions) | {(start, s) for s in initial}
-            sure_pairs = {(t["from"], t["to"]) for t in facts} | {(start, s) for s in machine["initial"] if (start, s, "__init__") not in shaky}
-            held_back = drawn_pairs - sure_pairs
-            payload["code"]["uses"] = [e for e in payload["code"]["uses"] if tuple(e) not in held_back]
-            payload["code"]["inherits"] = [[arrow(t["from"], t["to"]), t["method"]] for t in facts]
-        payload["code"]["uses"] = [list(e) for e in payload["code"]["uses"]]
-        if rule == "all":
-            drawn_names = states + [l[key] for l in labels for key in ("from", "to", "label")]
-            if any("\n" in name for name in drawn_names):
-                raise GraphError("a state or method name in a diagram cannot hold a line break")
-            unread = [name for name in machine.get("unread_members", []) if name not in machine["states"]]
-            possible = machine["states"] + [start] + unread
-            state_link = lambda s: [f"state\n{json.dumps(s)}", "state\n"]
-            label_link = lambda a, b, m: [f"label\n{json.dumps([a, b, m])}", f"method\n{json.dumps(m)}"]
-            drawn_labels = [(label_link(l["from"], l["to"], l["label"]), l) for l in labels]
-            own = machine.get("own_writes") if label_doubt == "narrow" else None      # Run 30; None: every entry is read as before
-            could = [_could_be(l["label"], machine["unknown"], l["to"], own) for _, l in drawn_labels]
-            payload["diagram"]["inherits"] = [link for link, _ in drawn_labels] + [state_link(s) for s in states]
-            payload["code"]["inherits"] = ([label_link(t["from"], t["to"], t["method"]) for t in facts]
-                                           + [state_link(s) for s in machine["states"]])
-            payload["code"]["classes"] = _unique_text(
-                possible + [state_link(s)[0] for s in machine["states"] + unread] + ["state\n"]
-                + [link[1] for link, _ in drawn_labels]
-                + [link[0] for link, l in drawn_labels if l["from"] in possible and l["to"] in possible])
-            payload["uncertain"] = {
-                "inherits": _unique_text([state_link(s)[0] for s in unread] + [link[0] for (link, _), why in zip(drawn_labels, could) if why]),
-                "uses": possible if doubt or unread else []}
-        return payload
-
-
-def _binder(kind: str, ids: list[str], notation: str = "mermaid"):
-    """Bind a name as written to one id in the code: the id itself, or the one id that ends with it (as check._binder)."""
-    def bind(name: str) -> str:
-        if name in ids:
-            return name
-        found = [i for i in ids if i.endswith("." + name)]
-        if len(found) > 1:
-            short = name.split(".")[-1]
-            example = (f'class "{found[0]}" as {short}' if notation == "plantuml"
-                       else f'{"class " if kind == "class" else ""}{short}["{found[0]}"]')
-            raise AmbiguousDrawnName(f"diagram {kind} {name!r} matches several in the code: {', '.join(found)}. "
-                                f'Name it in full, for example: {example}')
-        return found[0] if found else name
-    return bind
-
-
-def _unique(edges) -> list[list[str]]:
-    out: list[list[str]] = []
-    for edge in edges:
-        if list(edge) not in out:
-            out.append(list(edge))
-    return out
-
-
-def _unique_text(items) -> list[str]:
-    out: list[str] = []
-    for item in items:
-        if item not in out:
-            out.append(item)
-    return out
+        try:        # under "arrows" the check's code does not look at label_doubt: labels are never uncertain there
+            return _state_lists(diagram, machine, rule, label_doubt, self.settings["start"])[0]
+        except (RuntimeError, ValueError) as error:
+            if type(error) not in (RuntimeError, ValueError):
+                raise
+            # the two refusals the check's code words itself (unvouched transitions with no unknown entry; a line break
+            # in a drawn name), as the graph's own error, which a cut has always raised for them
+            raise GraphError(str(error)) from None
 
 
 def build(package_dir: str | Path, types: str | None = None, safety_net: str | None = None,
@@ -704,7 +602,8 @@ def build(package_dir: str | Path, types: str | None = None, safety_net: str | N
     if not sources or any(s not in ("ast", "mypy") for s in sources):
         raise GraphError(f"sources must be of 'ast' and 'mypy', not {sources!r}")
     graph = Graph(root.name, {"types": types, "safety_net": safety_net, "label_doubt": label_doubt, "sources": [s for s in ("ast", "mypy") if s in sources],
-                              "start": behaviour.START, "environment": {k: os.environ[k] for k in _SWITCHES if os.environ.get(k)}})
+                              "start": behaviour.START, "environment": {}})
+    graph.settings["environment"] = graph.environment_now()
     package = graph.add_point(pid("package", root.name))
     given: dict[str, object] = {}
 

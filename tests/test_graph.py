@@ -12,7 +12,7 @@ from spectracer import graph as module
 from spectracer.graph import Graph, GraphError, build, pid
 from spectracer.mermaid import ModuleDiagram, StateDiagram
 
-from graph_cases import FIXTURES, ROOT, SOURCES, all_drawn, graph_of, parsed, readers_come_back, same_lists, unknown_counts
+from graph_cases import FIXTURES, ROOT, SAVED_CUTS, SOURCES, all_drawn, fixture_cuts, graph_of, parsed, readers_come_back, same_lists, unknown_counts
 
 PACKAGES = sorted(p for p in FIXTURES.iterdir() if (p / "__init__.py").exists())
 NEEDS_MYPY = unittest.skipUnless("mypy" in SOURCES, "needs the pinned mypy")
@@ -75,6 +75,64 @@ class Faithful(unittest.TestCase):
         with self.assertRaises(GraphError):
             graph.cut_class(parsed("classDiagram\n    class Order\n"), "mypy")
         self.assertEqual(graph.cut_class(parsed("classDiagram\n    class Order\n"), "ast")["diagram"]["classes"], ["shop.models.Order"])
+
+
+class SavedCuts(unittest.TestCase):
+    """Run 37: the cut functions no longer hold an encoding of their own; they return what check.py's code gives. What
+    they returned before that change, from the graph's own encoding, was saved for every diagram file of the fixtures
+    (tests/saved_cuts_run37.json, one sha256 per case, taken from the file .external/run37/cuts37.py wrote on the code
+    as it was). They must still return exactly that. A fixture file added later has no saved case and is not compared
+    here; if a fixture is changed on purpose, its saved cases can only be saved again from the check's code, and then
+    say nothing about the old encoding (.external/run37/cuts37.py compares every case of graph_cases.py, old code
+    against new, for whoever needs the full comparison)."""
+
+    def test_the_cuts_of_every_fixture_file_are_what_the_graphs_own_encoding_gave(self):
+        saved = json.loads(SAVED_CUTS.read_text(encoding="utf-8"))["cases"]
+        now = fixture_cuts()
+        # a class cut from mypy's links can be compared only where mypy can be read; a state machine is read with
+        # mypy's help (Run 27), so a state cut too
+        usable = {k: v for k, v in saved.items() if "mypy" in SOURCES or (k.split("|")[1] != "state" and "|mypy|" not in k)}
+        missing = sorted(k for k in usable if k not in now)
+        self.assertFalse(missing, "a saved case is no longer made")
+        differing = sorted(k for k in usable if now[k] != usable[k])
+        self.assertFalse(differing, "a cut function no longer returns what it returned before Run 37")
+        kinds = {kind: sum(1 for k in usable if k.split("|")[1] == kind) for kind in ("class", "module", "state")}
+        self.assertGreaterEqual(kinds["class"], 8 * len(SOURCES))
+        self.assertGreaterEqual(kinds["module"], 4)
+        if "mypy" in SOURCES:
+            self.assertGreaterEqual(kinds["state"], 100)
+
+    def test_a_cut_returns_what_the_checks_code_gives_and_asks_nothing_of_lean(self):
+        from unittest import mock
+        from spectracer import check as check_module
+        graph = graph_of(FIXTURES / "shop")
+        diagrams = {"_class_lists": parsed((FIXTURES / "shop.correct.mmd").read_text(encoding="utf-8")),
+                    "_module_lists": ModuleDiagram(nodes=["shop.models"]),
+                    "_state_lists": parsed((FIXTURES / "shop.order-status.mmd").read_text(encoding="utf-8"))}
+        cuts = {"_class_lists": lambda d: graph.cut_class(d, "ast"), "_module_lists": graph.cut_module, "_state_lists": graph.cut_state}
+        for name, diagram in diagrams.items():
+            token = {"the lists": name}
+            with mock.patch.object(check_module, "_lean", side_effect=AssertionError("a cut must not ask the Lean checker")):
+                real = cuts[name](diagram)
+                with mock.patch.object(check_module, name, return_value=(token, None, None, None, None, None, None)) as through:
+                    self.assertIs(cuts[name](diagram), token)
+                self.assertEqual(through.call_count, 1)
+            self.assertEqual(sorted(real), ["code", "diagram", "uncertain"])
+            self.assertEqual(getattr(check_module, name).__module__, "spectracer.check")       # written in check.py itself
+
+    def test_the_graph_holds_no_encoding_of_its_own(self):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        methods = {f.name: f for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "Graph"
+                   for f in c.body if isinstance(f, ast.FunctionDef) and f.name.startswith("cut_")}
+        self.assertEqual(sorted(methods), ["cut_class", "cut_module", "cut_state"])
+        for name, function in methods.items():
+            called = {n.func.id for n in ast.walk(function) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+            self.assertIn({"cut_class": "_class_lists", "cut_module": "_module_lists", "cut_state": "_state_lists"}[name], called)
+            # no list for the Lean checker is put together in a cut: no dict, no list, no comprehension is written there
+            self.assertFalse([n for n in ast.walk(function) if isinstance(n, (ast.Dict, ast.List, ast.ListComp, ast.DictComp, ast.SetComp))], name)
+        # and the words of the encoding are nowhere in the module's code (its notes aside)
+        words = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and "\n" not in n.value}
+        self.assertFalse(words & {"uncertain", "usesPairs", "diagram", "code", "required"})
 
 
 class NothingLost(unittest.TestCase):
@@ -328,13 +386,30 @@ class Separate(unittest.TestCase):
     the label rule and the error classes moved to rules.py, which the graph imports. Each of the two keeps everything
     it held for every other module; what it now allows is written out (RUN35_*), and tests/test_check_facts.py holds
     the counterpart: check.py imports the graph only inside two functions, and under the default setting the graph
-    module is never loaded."""
+    module is never loaded.
 
-    RUN35_MAY_IMPORT_THE_GRAPH = {"check.py"}       # before Run 35: nobody
+    Changed in Run 37, and pinned here as it is now. Three things moved:
+    - The graph's three cut functions no longer write the lists for the Lean checker themselves: they get them from
+      check.py, so graph.py now imports check.py, which test_it_imports_the_readers_and_the_standard_library_only did
+      not allow. That test keeps everything it held and writes out what is new (RUN37_*): three more names from
+      rules.py, and check.py's three functions, imported inside the cut functions only
+      (test_it_imports_the_check_only_inside_the_three_cuts), so that the module still loads and builds a graph
+      without the check (test_it_does_not_load_the_check, unchanged).
+    - So that this is no circle of imports, check.py no longer imports the graph module at all: the one module that
+      may is now graphcheck.py (RUN37_MAY_IMPORT_THE_GRAPH; in Run 35 it was check.py), and check.py is held to the
+      rule again like every other module.
+    - test_no_other_module_imports_it looked for the word "graph" in the names a module imports. report.py now imports
+      graphcheck (the check with a graph built for it), and check.py imports error classes named Graph..., so the test
+      now asks the exact question: does the module import the module graph (from . import graph, from .graph import,
+      import spectracer.graph). What it holds is the same: no module but the one allowed imports the fact graph."""
+
+    RUN37_MAY_IMPORT_THE_GRAPH = {"graphcheck.py"}  # before Run 35: nobody; from Run 35 to Run 37: check.py
     RUN31_IMPORTS = {"json", "os", "sys", "time", "pathlib", "Path",
                      ".", "behaviour", "hiding", "mypy_facts", "reader", ".extract", "extract", ".modules", "extract_modules"}
     RUN35_FROM_RULES = {".rules", "AmbiguousDrawnName", "GraphError", "SubjectNotInGraph",
                         "_BY_ITS_METHOD", "_LABEL_DOUBT", "_NARROWED", "_NEVER_A_METHOD", "_could_be"}
+    RUN37_FROM_RULES = {"AmbiguousName", "_binder", "_unique", "_unique_text"}
+    RUN37_FROM_THE_CHECK = {".check", "_class_lists", "_module_lists", "_state_lists"}      # inside the three cuts only
 
     def imports(self, path: Path) -> set:
         names = set()
@@ -349,16 +424,80 @@ class Separate(unittest.TestCase):
     def test_no_other_module_imports_it(self):
         seen = 0
         for path in sorted((ROOT / "src" / "spectracer").glob("*.py")):
-            if path.name != "graph.py" and path.name not in self.RUN35_MAY_IMPORT_THE_GRAPH:
-                self.assertFalse([n for n in self.imports(path) if "graph" in n.lower()], path.name)
+            if path.name != "graph.py" and path.name not in self.RUN37_MAY_IMPORT_THE_GRAPH:
+                self.assertFalse(self.imports_of_the_graph_module(path), path.name)
                 seen += 1
-        self.assertGreaterEqual(seen, 15)       # every module of Run 31 but the check is still held to it
+        self.assertGreaterEqual(seen, 15)       # every module of Run 31 is held to it, the check among them again
+        self.assertIn("check.py", [p.name for p in (ROOT / "src" / "spectracer").glob("*.py")])
+        self.assertTrue(self.imports_of_the_graph_module(ROOT / "src" / "spectracer" / "graphcheck.py"))     # the question can be answered yes
+
+    def imports_of_the_graph_module(self, path: Path) -> list:
+        found = []
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                found += [a.name for a in node.names if a.name.split(".")[-1] == "graph"]
+            elif isinstance(node, ast.ImportFrom):
+                if (node.module or "").split(".")[-1] == "graph":
+                    found.append("." * node.level + node.module)
+                elif (node.module or "") in ("", "spectracer"):
+                    found += [a.name for a in node.names if a.name == "graph"]
+        return found
 
     def test_it_imports_the_readers_and_the_standard_library_only(self):
-        self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"} - self.RUN35_FROM_RULES, self.RUN31_IMPORTS)
-        self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"}, self.RUN31_IMPORTS | self.RUN35_FROM_RULES)
+        run37 = self.RUN37_FROM_RULES | self.RUN37_FROM_THE_CHECK
+        self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"} - self.RUN35_FROM_RULES - run37, self.RUN31_IMPORTS)
+        self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"}, self.RUN31_IMPORTS | self.RUN35_FROM_RULES | run37)
         # what it gained in Run 35 is one module of the tool that itself imports nothing
         self.assertEqual(self.imports(ROOT / "src" / "spectracer" / "rules.py"), {"__future__", "annotations"})
+
+    def test_it_imports_the_check_only_inside_the_three_cuts(self):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        is_check = lambda n: isinstance(n, ast.ImportFrom) and n.module == "check" or isinstance(n, ast.Import) and any("check" in a.name for a in n.names)
+        self.assertFalse([n for n in tree.body if is_check(n)])                 # not when the module is loaded
+        where = set()
+        for holder in ast.walk(tree):
+            if isinstance(holder, ast.FunctionDef):
+                for n in ast.walk(holder):
+                    if is_check(n):
+                        where.add(holder.name)
+                        self.assertEqual({a.name for a in n.names}, {{"cut_class": "_class_lists", "cut_module": "_module_lists", "cut_state": "_state_lists"}[holder.name]})
+        self.assertEqual(where, {"cut_class", "cut_module", "cut_state"})
+        # nothing else of the check is reached from the graph: no name of it by another route
+        self.assertFalse([n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module is None and any(a.name == "check" for a in n.names)])
+
+    def test_the_check_does_not_import_the_graph_at_all(self):
+        """Run 37: not at the top, not inside a function, and not by a way round."""
+        path = ROOT / "src" / "spectracer" / "check.py"
+        self.assertEqual(self.imports_of_the_graph_module(path), [])
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        self.assertFalse([n for n in self.imports(path) if n.split(".")[-1] in ("graph", "graphcheck", "importlib")])
+        used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        self.assertFalse(used & {"importlib", "import_module", "__import__", "modules", "graphcheck"})
+        self.assertFalse([p.name for p in (ROOT / "src" / "spectracer").glob("lists.py")])      # and the lists are in no module of their own
+
+    def test_loading_either_module_first_works(self):
+        import subprocess
+        import sys
+        for first, second in (("spectracer.graph", "spectracer.check"), ("spectracer.check", "spectracer.graph")):
+            done = subprocess.run([sys.executable, "-c", f"import sys, {first}; before = '{second}' in sys.modules; import {second}; "
+                                   "import spectracer.graph as g, spectracer.check as c, spectracer.rules as r; "
+                                   "print(before, c._binder is r._binder is g._binder, c._unique is r._unique is g._unique, "
+                                   "c._unique_text is r._unique_text is g._unique_text)"],
+                                  capture_output=True, text=True, env={"PYTHONPATH": str(ROOT / "src")})
+            self.assertEqual(done.stdout.split(), ["False", "True", "True", "True"], done.stderr)
+        # loading the graph alone, and building one, does not load the check; a cut does
+        done = subprocess.run([sys.executable, "-c", "import sys, spectracer.graph as g; a = 'spectracer.check' in sys.modules; "
+                               "graph = g.build(sys.argv[1], sources=('ast',)); b = 'spectracer.check' in sys.modules; "
+                               "from spectracer.mermaid import ModuleDiagram; graph.cut_module(ModuleDiagram()); "
+                               "print(a, b, 'spectracer.check' in sys.modules, 'spectracer.graphcheck' in sys.modules)", str(FIXTURES / "shop")],
+                              capture_output=True, text=True, env={"PYTHONPATH": str(ROOT / "src")})
+        self.assertEqual(done.stdout.split(), ["False", "False", "True", "False"], done.stderr)
+        # the check alone never loads the graph, whatever it is asked
+        done = subprocess.run([sys.executable, "-c", "import sys, spectracer.check as c\n"
+                               "try:\n    c.check('flowchart LR\\n    models\\n', sys.argv[1], check_facts='graph')\n"
+                               "except c.GraphNotGiven as e:\n    print('refused', 'spectracer.graph' in sys.modules, 'spectracer.graphcheck' in sys.modules)",
+                               str(FIXTURES / "shop")], capture_output=True, text=True, env={"PYTHONPATH": str(ROOT / "src")})
+        self.assertEqual(done.stdout.split(), ["refused", "False", "False"], done.stderr)
 
     def test_it_does_not_load_the_check(self):
         import subprocess

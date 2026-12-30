@@ -164,8 +164,11 @@ class Prompts(unittest.TestCase):
         so it takes four more names from the same module of the core: the switch, the builder of the graph, and two
         error classes. The one name of Run 33 is still held; the four added are written out. The counterpart is in
         tests/test_check_facts.py (HarnessPrompts): the code that writes prompts never touches the graph, and the
-        prompts of a run are the same text with and without it."""
-        run35_added = {("spectracer.check", name) for name in ("facts_mode", "graph_for", "GraphDoesNotFit", "GraphError")}
+        prompts of a run are the same text with and without it.
+
+        Adjusted in Run 37, same intent. The core's check no longer builds a fact graph; spectracer.graphcheck does, and
+        offers the same check. So the same five names, and no others, now come from spectracer.graphcheck."""
+        run35_added = {("spectracer.graphcheck", name) for name in ("facts_mode", "graph_for", "GraphDoesNotFit", "GraphError")}
         used = set()
         for path in (ROOT / "src" / "spectracer_harness").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -173,8 +176,8 @@ class Prompts(unittest.TestCase):
                     used |= {(node.module, alias.name) for alias in node.names}
                 elif isinstance(node, ast.Import):
                     used |= {(alias.name, "") for alias in node.names if alias.name.startswith("spectracer")}
-        self.assertEqual(used - run35_added, {("spectracer.check", "check")})
-        self.assertEqual(used, {("spectracer.check", "check")} | run35_added)
+        self.assertEqual(used - run35_added, {("spectracer.graphcheck", "check")})
+        self.assertEqual(used, {("spectracer.graphcheck", "check")} | run35_added)
 
     def test_path_context_gives_the_folder_and_no_source(self):
         prompt = draft_prompt(SHOP, "modules", context="path")
@@ -275,7 +278,7 @@ class Separate(unittest.TestCase):
             self.assertNotIn("spectracer_harness", path.read_text(encoding="utf-8"), path.name)
 
     def test_no_provider_and_no_network(self):
-        allowed = {"__future__", "argparse", "json", "sys", "pathlib", "re", "shlex", "subprocess", "typing", "spectracer.check", "loop"}
+        allowed = {"__future__", "argparse", "json", "sys", "pathlib", "re", "shlex", "subprocess", "typing", "spectracer.graphcheck", "loop"}       # Run 37: spectracer.graphcheck where it said spectracer.check
         allowed |= {"hashlib", "os"}        # Run 35: to see whether the package's files changed; both standard library, neither a network
         for path in (ROOT / "src" / "spectracer_harness").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):

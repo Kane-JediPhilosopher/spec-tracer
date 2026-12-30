@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from spectracer import check as check_module          # noqa: E402
 from spectracer import generate                       # noqa: E402
+from spectracer import graphcheck                     # noqa: E402
 from spectracer.behaviour import state_machines       # noqa: E402
 from spectracer.mypy_facts import mypy_facts          # noqa: E402
 
@@ -155,7 +156,7 @@ def api_subjects(body: dict) -> dict:
 def api_check(body: dict) -> dict:
     _last_lean.clear()
     started = time.perf_counter()
-    result = check_module.check(body["text"], body["project"])
+    result = graphcheck.check(body["text"], body["project"])       # Run 37: works under SPECTRACER_CHECK_FACTS=graph too
     return {"summary": _summary(result), "seconds": round(time.perf_counter() - started, 2),
             "lean": dict(_last_lean), "theorem": _theorem()}
 

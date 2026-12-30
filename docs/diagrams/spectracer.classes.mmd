@@ -27,6 +27,8 @@ classDiagram
     GraphError <|-- SubjectNotInGraph
     Graph ..> GraphError
     Graph ..> SubjectNotInGraph
+    Graph ..> AmbiguousDrawnName
+    Graph ..> AmbiguousName
     _Mypy ..> MypyUnavailable
     _Recorder ..> RecorderUnavailable
     _Recorder ..> Recording
