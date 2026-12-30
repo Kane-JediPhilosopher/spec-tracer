@@ -50,10 +50,15 @@ classDiagram
 
 ## Coverage
 
-20 of 30 classes drawn.
+20 of 39 classes drawn.
 
 Not drawn, so not checked:
 - spectracer.behaviour._Field
+- spectracer.callfacts._File
+- spectracer.callfacts._Reading
+- spectracer.callfacts._Reading.__init__.<locals>.Collect
+- spectracer.callfacts._Scope
+- spectracer.callfacts._Sites
 - spectracer.extract._Scopes
 - spectracer.hiding.Split
 - spectracer.mypy_facts.Opinion
@@ -63,6 +68,10 @@ Not drawn, so not checked:
 - spectracer.mypy_facts._walker.<locals>.Written
 - spectracer.reader._Getattr
 - spectracer.rules.GraphNotGiven
+- spectracer.sequence.Message
+- spectracer.sequence.Participant
+- spectracer.sequence.SequenceDiagram
+- spectracer.sequence._Builder
 
 ## In the diagram, not in the code
 
@@ -86,37 +95,39 @@ None.
 
 Names on drawn elements that the extractor could not resolve. A link may be hiding here.
 
-- spectracer.graph.Graph: uses 'by[...].setdefault' (spectracer/graph.py:268)
-- spectracer.graph.Graph: uses 'by[...].setdefault' (spectracer/graph.py:269)
-- spectracer.graph.Graph: uses 'by[...].setdefault' (spectracer/graph.py:271)
-- spectracer.graph.Graph: uses 'd[...].items' (spectracer/graph.py:248)
-- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:386)
-- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:501)
-- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:502)
-- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:504)
-- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:506)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:372)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:374)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:419)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:440)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:441)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:442)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:444)
-- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:474)
-- spectracer.graph.Graph: uses 'entry[...].startswith' (spectracer/graph.py:359)
-- spectracer.graph.Graph: uses 'field_line[...].startswith' (spectracer/graph.py:490)
-- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:323)
-- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:325)
-- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:492)
-- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:495)
-- spectracer.graph.Graph: uses 'm[...].split' (spectracer/graph.py:546)
-- spectracer.graph.Graph: uses 'methods[...][...].append' (spectracer/graph.py:480)
-- spectracer.graph.Graph: uses 'out[...].values' (spectracer/graph.py:391)
-- spectracer.graph.Graph: uses 'point[...].append' (spectracer/graph.py:192)
-- spectracer.graph.Graph: uses 'point[...].endswith' (spectracer/graph.py:289)
-- spectracer.graph.Graph: uses 'self._index(...)[...].get' (spectracer/graph.py:276)
-- spectracer.graph.Graph: uses 'self._index(...)[...].get' (spectracer/graph.py:473)
-- spectracer.graph.Graph: uses 'starts.get' (spectracer/graph.py:296)
+- spectracer.graph.Graph: uses 'by[...].setdefault' (spectracer/graph.py:292)
+- spectracer.graph.Graph: uses 'by[...].setdefault' (spectracer/graph.py:293)
+- spectracer.graph.Graph: uses 'by[...].setdefault' (spectracer/graph.py:295)
+- spectracer.graph.Graph: uses 'd[...].items' (spectracer/graph.py:272)
+- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:410)
+- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:525)
+- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:526)
+- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:528)
+- spectracer.graph.Graph: uses 'e[...].get' (spectracer/graph.py:530)
+- spectracer.graph.Graph: uses 'e[...].items' (spectracer/graph.py:546)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:396)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:398)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:443)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:464)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:465)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:466)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:468)
+- spectracer.graph.Graph: uses 'e[...].startswith' (spectracer/graph.py:498)
+- spectracer.graph.Graph: uses 'entry[...].startswith' (spectracer/graph.py:383)
+- spectracer.graph.Graph: uses 'field_line[...].startswith' (spectracer/graph.py:514)
+- spectracer.graph.Graph: uses 'functions[...][...].append' (spectracer/graph.py:547)
+- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:347)
+- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:349)
+- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:516)
+- spectracer.graph.Graph: uses 'index[...].get' (spectracer/graph.py:519)
+- spectracer.graph.Graph: uses 'm[...].split' (spectracer/graph.py:588)
+- spectracer.graph.Graph: uses 'methods[...][...].append' (spectracer/graph.py:504)
+- spectracer.graph.Graph: uses 'out[...].values' (spectracer/graph.py:415)
+- spectracer.graph.Graph: uses 'point[...].append' (spectracer/graph.py:216)
+- spectracer.graph.Graph: uses 'point[...].endswith' (spectracer/graph.py:313)
+- spectracer.graph.Graph: uses 'self._index(...)[...].get' (spectracer/graph.py:300)
+- spectracer.graph.Graph: uses 'self._index(...)[...].get' (spectracer/graph.py:497)
+- spectracer.graph.Graph: uses 'starts.get' (spectracer/graph.py:320)
 - spectracer.mypy_facts._Mypy: uses 'build' (spectracer/mypy_facts.py:176)
 - spectracer.mypy_facts._Mypy: uses 'build' (spectracer/mypy_facts.py:180)
 - spectracer.mypy_facts._Mypy: uses 'errors' (spectracer/mypy_facts.py:180)
@@ -141,37 +152,42 @@ None.
 
 ## How much of this package is checkable
 
-- 19 modules, 8991 lines, 30 classes, 327 functions
-- 21 of 30 classes have at least one link to another class in the package
-- 85% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
-- 38% of call sites could be resolved to a target (1615 could not)
-- 3 names in annotations or base classes could not be resolved
+- 21 modules, 10799 lines, 39 classes, 405 functions
+- 31 of 39 classes have at least one link to another class in the package
+- 84% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
+- 41% of call sites could be resolved to a target (1859 could not)
+- 4 names in annotations or base classes could not be resolved
 - 0 state fields found
 
 ## Coupling
 
 Values only; no thresholds are applied.
 
-- Propagation cost: 0.063
-- Dependency cycles: none
+- Propagation cost: 0.054
+- Dependency cycles: spectracer.callfacts._File, spectracer.callfacts._Sites
 
 | Class | In | Out | Instability |
 |---|---|---|---|
 | spectracer.behaviour._Ctx | 0 | 0 | n/a |
 | spectracer.behaviour._Field | 0 | 0 | n/a |
+| spectracer.callfacts._File | 2 | 2 | 0.5 |
+| spectracer.callfacts._Reading | 0 | 4 | 1.0 |
+| spectracer.callfacts._Reading.__init__.<locals>.Collect | 1 | 0 | 0.0 |
+| spectracer.callfacts._Scope | 3 | 0 | 0.0 |
+| spectracer.callfacts._Sites | 1 | 2 | 0.667 |
 | spectracer.extract._Scopes | 1 | 0 | 0.0 |
 | spectracer.generate.CannotWrite | 0 | 0 | n/a |
 | spectracer.graph.Graph | 0 | 4 | 1.0 |
 | spectracer.hiding.Split | 0 | 0 | n/a |
 | spectracer.mermaid.ClassDiagram | 0 | 0 | n/a |
-| spectracer.mermaid.DiagramError | 0 | 0 | n/a |
+| spectracer.mermaid.DiagramError | 1 | 0 | 0.0 |
 | spectracer.mermaid.ModuleDiagram | 0 | 0 | n/a |
 | spectracer.mermaid.StateDiagram | 0 | 0 | n/a |
 | spectracer.mypy_facts.MypyUnavailable | 1 | 0 | 0.0 |
 | spectracer.mypy_facts.Opinion | 1 | 1 | 0.5 |
 | spectracer.mypy_facts._Facts | 1 | 1 | 0.5 |
 | spectracer.mypy_facts._FileScopes | 1 | 1 | 0.5 |
-| spectracer.mypy_facts._Mypy | 0 | 1 | 1.0 |
+| spectracer.mypy_facts._Mypy | 1 | 1 | 0.5 |
 | spectracer.mypy_facts._walker.<locals>.Returns | 1 | 0 | 0.0 |
 | spectracer.mypy_facts._walker.<locals>.Walk | 0 | 3 | 1.0 |
 | spectracer.mypy_facts._walker.<locals>.Written | 1 | 0 | 0.0 |
@@ -187,3 +203,7 @@ Values only; no thresholds are applied.
 | spectracer.rules.GraphNotGiven | 0 | 1 | 1.0 |
 | spectracer.rules.SubjectNotFound | 1 | 0 | 0.0 |
 | spectracer.rules.SubjectNotInGraph | 1 | 2 | 0.667 |
+| spectracer.sequence.Message | 2 | 0 | 0.0 |
+| spectracer.sequence.Participant | 2 | 0 | 0.0 |
+| spectracer.sequence.SequenceDiagram | 1 | 2 | 0.667 |
+| spectracer.sequence._Builder | 0 | 4 | 1.0 |

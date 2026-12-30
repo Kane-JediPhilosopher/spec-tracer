@@ -2,7 +2,7 @@
 
 **Verdict:** the diagram **conforms** to the code (decided by the Lean checker). 0 drawn arrows could not be confirmed.
 
-**Drawn arrows:** 49 confirmed, 0 not found, 0 could not be confirmed (unverified).
+**Drawn arrows:** 54 confirmed, 0 not found, 0 could not be confirmed (unverified).
 
 **Label: statically checked.** Each drawn element was compared with facts read from the code by a deterministic extractor. Nothing here is proved about how the code runs. Arrow labels are not checked.
 
@@ -65,11 +65,17 @@ flowchart LR
     wrapper --> reader
     wrapper --> mypy_facts
     report --> wrapper
+    callfacts
+    callfacts --> mypy_facts
+    callfacts --> reader
+    callfacts --> extract
+    factgraph --> callfacts
+    sequence --> mermaid
 ~~~
 
 ## Coverage
 
-19 of 19 modules drawn.
+21 of 21 modules drawn.
 
 ## In the diagram, not in the code
 
@@ -99,38 +105,40 @@ None.
 
 ## How much of this package is checkable
 
-- 19 modules, 8991 lines, 30 classes, 327 functions
-- 21 of 30 classes have at least one link to another class in the package
-- 85% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
-- 38% of call sites could be resolved to a target (1615 could not)
-- 3 names in annotations or base classes could not be resolved
+- 21 modules, 10799 lines, 39 classes, 405 functions
+- 31 of 39 classes have at least one link to another class in the package
+- 84% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
+- 41% of call sites could be resolved to a target (1859 could not)
+- 4 names in annotations or base classes could not be resolved
 - 0 state fields found
 
 ## Coupling
 
 Values only; no thresholds are applied.
 
-- Propagation cost: 0.244
+- Propagation cost: 0.22
 - Dependency cycles: none
 
 | Module | In | Out | Instability |
 |---|---|---|---|
 | spectracer | 0 | 0 | n/a |
 | spectracer.behaviour | 5 | 3 | 0.375 |
+| spectracer.callfacts | 1 | 3 | 0.75 |
 | spectracer.check | 3 | 9 | 0.75 |
-| spectracer.extract | 9 | 1 | 0.1 |
+| spectracer.extract | 10 | 1 | 0.091 |
 | spectracer.generate | 0 | 4 | 1.0 |
-| spectracer.graph | 1 | 8 | 0.889 |
+| spectracer.graph | 1 | 9 | 0.9 |
 | spectracer.graphcheck | 1 | 4 | 0.8 |
 | spectracer.hiding | 2 | 2 | 0.5 |
-| spectracer.mermaid | 4 | 0 | 0.0 |
+| spectracer.mermaid | 5 | 0 | 0.0 |
 | spectracer.metrics | 1 | 2 | 0.667 |
 | spectracer.modules | 5 | 2 | 0.286 |
-| spectracer.mypy_facts | 5 | 2 | 0.286 |
+| spectracer.mypy_facts | 6 | 2 | 0.25 |
 | spectracer.plantuml | 1 | 1 | 0.5 |
 | spectracer.preflight | 0 | 0 | n/a |
-| spectracer.reader | 9 | 0 | 0.0 |
+| spectracer.reader | 10 | 0 | 0.0 |
 | spectracer.recorder | 0 | 1 | 1.0 |
 | spectracer.report | 0 | 6 | 1.0 |
 | spectracer.rules | 2 | 0 | 0.0 |
+| spectracer.sequence | 0 | 1 | 1.0 |
 | spectracer.summary | 1 | 4 | 0.8 |
