@@ -24,7 +24,8 @@ Rule for all three: everything drawn must exist in the code; between drawn eleme
     python3 scripts/fetch_external.py            # optional: third-party packages for the real-repo tests
     PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd or diagram.puml> <package-dir> -o report.md
     PYTHONPATH=src .venv/bin/python -m unittest discover -s tests          # every test, one after another (about 23 minutes)
-    .venv/bin/python scripts/partest.py                                    # the same tests, test files side by side (about 6 minutes)
+    .venv/bin/python scripts/partest.py                                    # the same tests, test files side by side (about 6 minutes); --workers 0 picks the number from free memory
+    .venv/bin/python scripts/parcapture.py OUTDIR                          # every fixture and real-project check into OUTDIR, side by side (about 1 minute); for before/after comparisons
 
 Spec Tracer's own diagrams, checked by itself, are in `docs/diagrams/`.
 

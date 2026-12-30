@@ -58,12 +58,15 @@ def run_one(unit: tuple, rows: list, lock: threading.Lock, progress: Path | None
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the test files side by side.")
     parser.add_argument("files", nargs="*", help="test files to run (default: every tests/test_*.py)")
-    parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--workers", type=int, default=6, help="processes side by side; 0 picks from the memory available now (6, 4 or 3)")
     parser.add_argument("--floor", type=int, default=2500, help="MB of memory that must be available before a process is started")
     parser.add_argument("--split", action="store_true", help="run the long files one test class per process")
     parser.add_argument("--split-over", type=float, default=90.0, help="seconds a file took last time, above which --split splits it")
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
+    if args.workers == 0:                                   # picked from what is free at this moment
+        free = available_mb()
+        args.workers = 6 if free > 5500 else 4 if free > 4000 else 3
     names = sorted(args.files or [p.name for p in (ROOT / "tests").glob("test_*.py")])
     known = json.loads(TIMES.read_text(encoding="utf-8")) if TIMES.exists() else {}
     guess = {n: known.get(n, 30.0 + (ROOT / "tests" / n).read_text(encoding="utf-8").count("def test_")) for n in names}
