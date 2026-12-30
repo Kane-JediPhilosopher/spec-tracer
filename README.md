@@ -1,74 +1,217 @@
 # Spec Tracer
 
-Checks whether a Python codebase agrees with diagrams of it. A diagram can be one you already have, or one an LLM drew from the code; either way, deterministic code reads the facts from the source and a small Lean program gives the verdict. The LLM only ever writes the thing being checked.
+**Spec Tracer checks whether a diagram of a Python codebase is true.**
 
-Status: early. See `docs/PLAN.md` for the design and `docs/Run Log.md` for what has been measured, including where it failed.
+You give it a UML diagram (one you already have, or one an LLM just drew) and the folder of code it describes. It reads the code, compares every box and arrow with what it found, and tells you exactly which parts of the diagram hold, which do not, and which it could not settle.
 
-## What it checks today
+![A terminal: a module diagram is checked against the code; one drawn arrow is not in the code, and one arrow of the code is missing from the diagram](docs/readme/check.gif)
 
-| Diagram | Mermaid form | PlantUML form | Compared with |
+It was built for work with coding agents. An LLM is good at drawing a plausible picture of a codebase and bad at knowing when the picture is wrong. Spec Tracer is the part that knows: the LLM only ever writes the thing being checked, and never takes part in the checking.
+
+> **Status: early.** It works on real packages, and it is honest about where it does not: `docs/Run Log.md` records every measurement, including the failures.
+
+## Contents
+
+- [How it works](#how-it-works)
+- [The three answers](#the-three-answers)
+- [What it can check](#what-it-can-check)
+- [Getting started](#getting-started)
+- [Reading a report](#reading-a-report)
+- [Using it with an LLM](#using-it-with-an-llm)
+- [Drawing a diagram from the code](#drawing-a-diagram-from-the-code)
+- [Other tools in the box](#other-tools-in-the-box)
+- [What it does not do](#what-it-does-not-do)
+- [Settings](#settings)
+- [Tests](#tests)
+- [Where to read more](#where-to-read-more)
+
+## How it works
+
+Three parts, each with one job, and no part trusted with another's.
+
+```mermaid
+flowchart LR
+    code["Your Python code"] --> readers["Readers<br/>(plain Python, no LLM)"]
+    readers --> facts["Facts<br/>classes, imports, state changes"]
+    diagram["A diagram<br/>(yours, or an LLM's)"] --> parser["Parser"]
+    parser --> claims["Claims<br/>every box and arrow drawn"]
+    facts --> lean["Lean checker"]
+    claims --> lean
+    lean --> verdict["Verdict and report"]
+```
+
+1. **Readers** go through the source and write down facts: which classes exist, what inherits from what, which module imports which, how a state field changes. They are ordinary deterministic code. The code under analysis is parsed, never imported or run.
+2. **The parser** turns the diagram into a list of claims. A diagram in a form it does not know is refused with the line number, never guessed at.
+3. **The Lean checker** is a small program written in [Lean](https://lean-lang.org/), a language in which a program's properties can be proved. It takes the facts and the claims and gives the verdict. Its rules come with proofs that Lean itself has checked, with no step left unproved.
+
+What this does and does not buy you: the *comparison* is proved correct. The *reading* of your Python code is careful and well tested, but it is not proved, and the report says so wherever it matters.
+
+## The three answers
+
+Everything you draw gets one of three answers.
+
+| Answer | Meaning | Counts as an error? |
+|---|---|---|
+| **Confirmed** | The code shows it. | No |
+| **Not found** | The code does not show it, and nothing could be hiding it. | Yes |
+| **Cannot confirm** | The tool found no match, but something at that place in the code could not be read with certainty, so the link may be hiding there. | No, but it is listed as unverified |
+
+The third answer exists because the tool would rather say "I do not know" than label something false as confirmed. That is the one rule the project does not bend.
+
+There is also a rule about what you leave out. By default a diagram may show part of a codebase: what you do not draw is ignored and counted in a coverage figure. Between the things you *do* draw, though, every link in the code must be drawn. With `SPECTRACER_COMPLETE=on` nothing may be left out at all (this is the default when an LLM is drawing).
+
+## What it can check
+
+| Diagram | It is compared with | Mermaid | PlantUML |
 |---|---|---|---|
-| Classes | `classDiagram` | classes with `<|--` and `..>` arrows | classes, inheritance, and which class names which |
-| Modules | `flowchart` whose arrows mean "imports" | not supported | modules and their imports |
-| States of one field | `stateDiagram-v2` titled `Class.field` | `[*]`, `-->` and `title Class.field` | the transitions the methods can make on an Enum-valued field |
+| **Classes** | the classes, who inherits from whom, and which class uses which | `classDiagram` | yes |
+| **Modules** | the modules (files) and which imports which | `flowchart` | not yet |
+| **States of one field** | the values one field can take and the moves between them | `stateDiagram-v2` | yes |
 
-A text with a line that starts with `@startuml` is read as PlantUML (since Run 16); anything else is read as Mermaid, exactly as before. A PlantUML diagram gets the result of its Mermaid equivalent, plus the notation and a count, by kind, of what was read but carries no checked claim (notes, colours, members and so on); the report shows both, and line numbers are lines of the PlantUML text. What the PlantUML subset accepts and refuses is described at the top of `src/spectracer/plantuml.py`. `SPECTRACER_NOTATIONS=mermaid` (or `check(..., notations="mermaid")`) goes back to Mermaid only.
+A class diagram claims things like these:
 
-Rule for all three: everything drawn must exist in the code; between drawn elements, every link in the code must be drawn; what the diagram leaves out is ignored but counted in a coverage figure. With `SPECTRACER_COMPLETE=on` (the default inside the harness) what the diagram leaves out is an error instead.
+```mermaid
+classDiagram
+    class Animal
+    class Dog
+    class Kennel
+    Animal <|-- Dog
+    Kennel ..> Dog
+```
 
-## Running it
+```python
+class Dog(Animal): ...          # Animal <|-- Dog   (Dog inherits from Animal)
 
-    uv venv .venv && uv pip install --python .venv/bin/python lark==1.3.1
-    uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"    # for class diagrams; see "Class links" below
-    (cd lean && lake build)                      # needs Lean 4 (elan); version pinned in lean/lean-toolchain
-    python3 scripts/fetch_external.py            # optional: third-party packages for the real-repo tests
-    PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd or diagram.puml> <package-dir> -o report.md
-    PYTHONPATH=src .venv/bin/python -m unittest discover -s tests          # every test, one after another (about 23 minutes)
-    .venv/bin/python scripts/partest.py                                    # the same tests, test files side by side (about 6 minutes); --workers 0 picks the number from free memory
-    .venv/bin/python scripts/parcapture.py OUTDIR                          # every fixture and real-project check into OUTDIR, side by side (about 1 minute); for before/after comparisons
+class Kennel:
+    def admit(self, dog: Dog): ...   # Kennel ..> Dog   (Kennel uses Dog)
+```
 
-Spec Tracer's own diagrams, checked by itself, are in `docs/diagrams/`.
+A state diagram follows one field of one class. Its title names the field:
 
-### Class links: read by mypy (the default), or by Spec Tracer's own extractor
+```mermaid
+---
+title: Order.status
+---
+stateDiagram-v2
+    [*] --> NEW
+    NEW --> PAID: pay
+    PAID --> SHIPPED: ship
+```
 
-For class diagrams, the links between classes are read by mypy. This has been the default since 2026-12-23 (Run 15); before that the default was Spec Tracer's own extractor, which is still there behind a switch. Module imports, call sites and state machines are always read by Spec Tracer's own code, so module and state diagrams do not need mypy. The verdict always comes from the Lean checker.
+```python
+class Order:
+    def __init__(self): self.status = Status.NEW        # [*] --> NEW
+    def pay(self):
+        if self.status is Status.NEW:
+            self.status = Status.PAID                    # NEW --> PAID: pay
+```
 
-To install mypy (exactly this version, and its pure-Python build):
+Sequence diagrams are being built now (the parts that read the diagram text and the calls in the code exist; the check does not yet). Activity, component, communication and use-case diagrams are not checked.
 
-    uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"
+## Getting started
 
-To switch back to the extractor, which needs no mypy:
+You need Python 3.12 (the version it is developed on), [uv](https://docs.astral.sh/uv/) and Lean 4 (through [elan](https://github.com/leanprover/elan)).
 
-    SPECTRACER_FACTS=ast PYTHONPATH=src .venv/bin/python -m spectracer.report <diagram.mmd> <package-dir>
+```sh
+# 1. A Python environment with the two libraries the tool uses
+uv venv .venv && uv pip install --python .venv/bin/python lark==1.3.1
+uv pip install --python .venv/bin/python --no-binary mypy "mypy==2.5.0"    # only needed for class diagrams
 
-In Python: `check(text, package_dir, facts="ast")`. Other switches:
+# 2. Build the Lean checker (the version is pinned in lean/lean-toolchain)
+(cd lean && lake build)
 
-    SPECTRACER_CROSS_CHECK=1 ...        # also list the links only one of the two sources has (needs mypy)
-    SPECTRACER_RECORD=legacy ...        # write results as before Run 15 (see below)
+# 3. Check the example diagram that the animation above uses
+PYTHONPATH=src .venv/bin/python -m spectracer.report docs/readme/shop.modules.mmd tests/fixtures/shop -o report.md
+```
 
-In Python: `check(text, package_dir, cross_check=True, record="legacy")`.
+Step 3 should tell you that the diagram **does not conform**: it draws `gateway --> models`, which the code does not have, and it leaves out `tricky --> audit`, which the code does have. The full report it writes is kept at [`docs/readme/shop.modules.report.md`](docs/readme/shop.modules.report.md).
 
-If mypy is needed and is missing, is another version, or is the compiled build, a class-diagram check stops with an error that gives both ways out (the install command above, and the switch); it never falls back to the extractor by itself. Without mypy the tests that need it are skipped and say so, and the same tests run with the extractor.
+For your own project, give it your diagram file (`.mmd` for Mermaid, `.puml` for PlantUML) and the folder of the package:
 
-Every class-diagram result names its source under `facts_source` (`{"tool": "mypy", ...}` or `{"tool": "spectracer.extract"}`), and the report has a line for it. Before Run 15 a result made with the extractor had no such key. With `SPECTRACER_FACTS=ast` a result is the same as before Run 15 in every other key; with `SPECTRACER_RECORD=legacy` as well, the key is left out for the extractor and the result and its report are byte for byte what they were (together with `SPECTRACER_CANNOT_CONFIRM=coarse`, since Run 17; see below). The analysed code is not imported or run, no cache is written, and no mypy configuration is read (not from the analysed project, not from the current directory, not from `MYPYPATH`). mypy analyses for the Python version and platform it runs on, and the result records both. Each check takes a few seconds longer.
+```sh
+PYTHONPATH=src .venv/bin/python -m spectracer.report path/to/diagram.mmd path/to/your_package -o report.md
+```
 
-### "Cannot confirm" for uses arrows (finer since Run 17)
+## Reading a report
 
-A drawn arrow with no matching fact is either an error ("not found") or, when the link could be hiding behind something the tool could not resolve, "cannot confirm" (unverified, not an error). Until Run 17 any doubt in a class made every false "uses" arrow from it "cannot confirm". Now, for "uses" arrows of class diagrams, an arrow from A to B is "cannot confirm" only if something unresolved in A could hide a link to B:
+A report is a Markdown file with the same sections every time.
 
-- a name that could not be resolved could hide a link to any class;
-- a call of an unknown object (`f()` where `f` is a parameter, or a call of an untyped attribute such as `self.factory()`) could hide a link to any class, since any class could be the thing constructed;
-- a call `x.m()` on a value of unknown type could hide a link to B only if B, an ancestor of B or a descendant of B defines a member named `m`.
+| Section | What it tells you |
+|---|---|
+| **Verdict** | Conforms or does not, as decided by the Lean checker, and how many arrows are unverified. |
+| **Drawn arrows** | The count of each of the three answers. |
+| **Coverage** | How much of the code the diagram shows, for example "6 of 6 modules drawn". |
+| **In the diagram, not in the code** | What you drew that is not there. These are the errors. |
+| **Could not be confirmed** | Arrows with no match where the code could not be read with certainty, each with the reason. |
+| **In the code, not in the diagram** | Links between things you drew that you left out, with file and line. |
+| **Unknown** | Names the readers could not resolve. A link may hide here. |
+| **How much of this package is checkable** | Plain counts that show how much the answers can be relied on for this codebase. |
 
-Everything else is "not found". The Lean checker still decides each arrow, but from lists that Python works out (`src/spectracer/hiding.py`), and that part is not proved; the report says so beside each reason, and the result records the rule under `cannot_confirm_rule` and each arrow's reasons under `cannot_confirm_why`. Members that a class gets from a base outside the package are not known to the rule. To go back to the old rule exactly:
+## Using it with an LLM
 
-    SPECTRACER_CANNOT_CONFIRM=coarse ...        # in Python: check(..., cannot_confirm="coarse")
+This is the loop the project was built around. An LLM draws a diagram of your code, Spec Tracer checks it, and the findings go back to the LLM so it can correct itself, at most five times.
 
-Inheritance arrows, module diagrams and state diagrams use the old rule as before.
+![A terminal: round 1 does not conform and one finding is sent back; round 2 conforms](docs/readme/harness.gif)
 
-### Other switches
+```mermaid
+sequenceDiagram
+    participant H as Harness
+    participant L as LLM (the drawer)
+    participant S as Spec Tracer
+    H->>L: draw a diagram of this package
+    L-->>H: diagram
+    H->>S: check it
+    S-->>H: findings (what is wrong, what is missing, where)
+    H->>L: here are the findings, draw it again
+    L-->>H: corrected diagram
+    H->>S: check it
+    S-->>H: conforms
+```
 
-Every change of behaviour since the first version sits behind a switch, with the old behaviour kept and tested. Each is an environment variable and an argument of the function named; the module's own notes give the exact rule.
+```sh
+PYTHONPATH=src .venv/bin/python -m spectracer_harness path/to/your_package classes --drawer "<command>"
+```
+
+- **The drawer is any command** that reads a prompt on standard input and prints a reply. No provider is built in. `scripts/nim_drawer.py` is an example that calls a model behind an OpenAI-style web address.
+- **Your source code goes where that command sends it.** By default the prompt contains the package's source. `--print-prompt` shows the prompt and calls nothing, so you can look first.
+- **A diagram cannot pass by deleting what it got wrong.** Something that exists in the code and was drawn in an earlier round must stay drawn.
+- **Nothing may be left out.** In the loop, every class, module or state the tool read must be drawn (`--allow-partial` relaxes this).
+
+## Drawing a diagram from the code
+
+Spec Tracer can also write a diagram itself, straight from the facts it read, with no LLM involved.
+
+![A terminal: the generator prints a module diagram of a small package](docs/readme/generate.gif)
+
+```sh
+PYTHONPATH=src .venv/bin/python -m spectracer.generate path/to/your_package [classes|modules|states|Class.field]
+```
+
+Such a diagram agrees with the check by construction. It shows what the tool *sees* in your code, which makes it useful documentation and a good starting point, but it is not evidence that the tool is right.
+
+## Other tools in the box
+
+| Command | What it is for |
+|---|---|
+| `python -m spectracer.preflight <package>` | Lists, before any check, the places in a package where the answers will be weak (a class defined inside a function, attributes set by name, and so on). It changes no result. |
+| `python demo/app.py` | A small local web page (http://localhost:8765) that shows generating, checking, and what is handed to the Lean checker. It listens on your machine only. |
+| `spectracer.recorder` (from Python) | Lists the changes of one state field seen while your own code ran. It says "seen in a run" or "not seen" and nothing more; none of it goes to the check. |
+
+All commands are run with `PYTHONPATH=src .venv/bin/python`. Spec Tracer's own diagrams, checked by itself, are in `docs/diagrams/`.
+
+## What it does not do
+
+- **It does not run your code.** Everything is read from the source text, so it says nothing about what happens at run time. Reports are labelled "statically checked".
+- **It does not prove your code correct.** It shows whether a *diagram* matches the *structure* of the code.
+- **It does not guess.** Code it cannot read with certainty (objects built by name, heavy use of `getattr`, and the like) produces "cannot confirm", not a verdict.
+- **It checks a subset of each notation.** Anything outside the subset is refused with a line number. Notes, colours and similar decoration in PlantUML are read and counted, and carry no claim.
+
+## Settings
+
+Every change of behaviour since the first version sits behind a switch, with the old behaviour kept and tested. Each switch is an environment variable and also an argument of the function named. You will rarely need them.
+
+<details>
+<summary><b>All switches</b> (click to open)</summary>
 
 | Switch | Default | Other value | What it does | Described in |
 |---|---|---|---|---|
@@ -88,20 +231,28 @@ Every change of behaviour since the first version sits behind a switch, with the
 | `SPECTRACER_CALL_FACTS` | `off` | `on` | `on`: the fact graph also holds the call facts (Run 38, part A): for every function and method, its call sites in order, each tied to one function or method of the package (a call of a class: to the `__init__` it runs) or listed as not tied with the reason, and whether it sits in straight-line code. Needs the pinned mypy. Nothing reads them yet (they are for the check of sequence diagrams); with `off` every output is what it was. `python -m spectracer.callfacts <package-dir> [Class.method]` prints them | `callfacts.py`, `graph.py` |
 | `SPECTRACER_HARNESS_REUSE` | `on` | `off` | in the harness, which takes its facts from the graph by default (since Run 36; `--check-facts direct` gives the old way): `off` (or `--no-reuse`) builds the fact graph again for every check | `spectracer_harness/loop.py` |
 
-## Other commands
+</details>
 
-    PYTHONPATH=src .venv/bin/python -m spectracer.preflight <package-dir>
-    PYTHONPATH=src .venv/bin/python -m spectracer.generate <package-dir> [classes|modules|states|Class.field]
-    PYTHONPATH=src .venv/bin/python -m spectracer_harness <package-dir> <classes|modules|Class.field> --drawer "<command>"
-    PYTHONPATH=src .venv/bin/python demo/app.py          # then open http://localhost:8765
+The longer explanations (how class links are read by mypy and how to do without it, the exact rule for "cannot confirm", what each notation accepts) are in [`docs/REFERENCE.md`](docs/REFERENCE.md).
 
-- **Pre-flight** lists, before any check, the places in a package where the answers will be weak (a class defined inside a function, attributes set by name, and so on). It changes no result.
-- **Generate** writes a class, module or state diagram straight from the facts the tool reads, with no LLM. Such a diagram agrees with the check by construction, so it shows what the tool sees in the code, not that the tool is right.
-- **The harness** (`src/spectracer_harness`, a separate package the core never imports) runs the loop the project is built around: an LLM draws a diagram, the core checks it, the findings go back, at most five times. The drawer is any command that reads a prompt on standard input and prints its reply, so no provider is built in. With the default `--context inline` the prompt holds the package's source, which therefore goes wherever that command sends it; `--print-prompt` shows the prompt and calls nothing. A diagram cannot pass by deleting what it got wrong: something that exists in the code and was drawn in an earlier round must stay drawn. The written diagram says in its first comment whether it conformed.
-- **The demo page** shows generating, checking and what is handed to the Lean checker. It listens on this machine only. Its drawing library is fetched to `.external/demo`, not kept in the repository; without it the page still works and shows the diagram as text.
-- **The run-time recorder** (`spectracer.recorder`, used from Python) lists the changes of one state field seen while your own code ran. It says "seen in a run" or "not seen" and nothing more; none of it goes to the check.
+## Tests
 
-Not checked yet: sequence, activity, component, communication and use-case diagrams.
+```sh
+.venv/bin/python scripts/partest.py                 # every test, test files side by side (about 6 minutes); --workers 0 picks the number from free memory
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests          # the same, one after another (about 23 minutes)
+.venv/bin/python scripts/parcapture.py OUTDIR       # every fixture and real-project check into OUTDIR (about 1 minute); for before/after comparisons
+python3 scripts/fetch_external.py                   # optional: fetches the public third-party packages the real-repo tests use
+```
+
+## Where to read more
+
+| File | What is in it |
+|---|---|
+| [`docs/REFERENCE.md`](docs/REFERENCE.md) | Every diagram form, command and switch in full. |
+| [`docs/PLAN.md`](docs/PLAN.md) | The design, and why each choice was made. |
+| [`docs/Run Log.md`](docs/Run%20Log.md) | Every measurement, newest first, with the pass conditions written before the results. |
+| [`docs/VALIDATION.md`](docs/VALIDATION.md) | How the tool is evaluated. |
+| `lean/SpecTracer/` | The checker and its proofs. |
 
 ## Related work
 
