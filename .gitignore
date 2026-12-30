@@ -5,3 +5,6 @@ __pycache__/
 .lake/
 .external/
 .claude/worktrees/
+.env
+.env.*
+!.env.example
