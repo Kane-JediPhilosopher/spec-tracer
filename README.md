@@ -84,7 +84,7 @@ Every change of behaviour since the first version sits behind a switch, with the
 | `SPECTRACER_SCOPE_FIXES`, `SPECTRACER_SUPER_CALLS`, `SPECTRACER_REPORT_WORDING` | `on` | `off` | small fixes of Run 30: fewer false alarms from the scope analysis; `super()` calls resolved; plainer report wording | `mypy_facts.py`, `modules.py`, `report.py` |
 | `SPECTRACER_COMPLETE` | `off` | `on` | `on`: every class, module or state the tool read in the code must be drawn, or the diagram does not conform (decided by the Lean checker). The harness turns it on; `--allow-partial` turns it off there | `check.py`, `lean/SpecTracer/Complete.lean` |
 | `SPECTRACER_CHECK_FACTS` | `direct` | `graph` | `graph`: the check takes its facts from the fact graph (`graph.py`) and not from the readers directly; results are meant to be the same. `check(..., graph=...)` takes a graph already built (`check.graph_for` builds one that fits). In the harness, `--check-facts graph` keeps one graph for a run and builds it again when a `.py` or `.pyi` file of the package changes | `check.py`, `spectracer_harness/loop.py` |
-| `SPECTRACER_HARNESS_REUSE` | `on` | `off` | only with `SPECTRACER_CHECK_FACTS=graph`, in the harness: `off` (or `--no-reuse`) builds the fact graph again for every check | `spectracer_harness/loop.py` |
+| `SPECTRACER_HARNESS_REUSE` | `on` | `off` | in the harness, which takes its facts from the graph by default (since Run 36; `--check-facts direct` gives the old way): `off` (or `--no-reuse`) builds the fact graph again for every check | `spectracer_harness/loop.py` |
 
 ## Other commands
 

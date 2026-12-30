@@ -2,7 +2,7 @@
 
 **Verdict:** the diagram **conforms** to the code (decided by the Lean checker). 0 drawn arrows could not be confirmed.
 
-**Drawn arrows:** 41 confirmed, 0 not found, 0 could not be confirmed (unverified).
+**Drawn arrows:** 44 confirmed, 0 not found, 0 could not be confirmed (unverified).
 
 **Label: statically checked.** Each drawn element was compared with facts read from the code by a deterministic extractor. Nothing here is proved about how the code runs. Arrow labels are not checked.
 
@@ -55,11 +55,15 @@ flowchart LR
     factgraph --> hiding
     factgraph --> mypy_facts
     factgraph --> reader
+    rules
+    check --> rules
+    factgraph --> rules
+    check --> factgraph
 ~~~
 
 ## Coverage
 
-17 of 17 modules drawn.
+18 of 18 modules drawn.
 
 ## In the diagram, not in the code
 
@@ -89,28 +93,28 @@ None.
 
 ## How much of this package is checkable
 
-- 17 modules, 8245 lines, 27 classes, 290 functions
-- 17 of 27 classes have at least one link to another class in the package
+- 18 modules, 8887 lines, 29 classes, 317 functions
+- 21 of 29 classes have at least one link to another class in the package
 - 85% of parameters carry a type annotation (annotations are one of the two sources of "uses" links)
-- 37% of call sites could be resolved to a target (1572 could not)
-- 2 names in annotations or base classes could not be resolved
+- 37% of call sites could be resolved to a target (1650 could not)
+- 3 names in annotations or base classes could not be resolved
 - 0 state fields found
 
 ## Coupling
 
 Values only; no thresholds are applied.
 
-- Propagation cost: 0.232
+- Propagation cost: 0.225
 - Dependency cycles: none
 
 | Module | In | Out | Instability |
 |---|---|---|---|
 | spectracer | 0 | 0 | n/a |
 | spectracer.behaviour | 5 | 3 | 0.375 |
-| spectracer.check | 1 | 8 | 0.889 |
+| spectracer.check | 1 | 10 | 0.909 |
 | spectracer.extract | 9 | 1 | 0.1 |
 | spectracer.generate | 0 | 4 | 1.0 |
-| spectracer.graph | 0 | 6 | 1.0 |
+| spectracer.graph | 1 | 7 | 0.875 |
 | spectracer.hiding | 2 | 2 | 0.5 |
 | spectracer.mermaid | 4 | 0 | 0.0 |
 | spectracer.metrics | 1 | 2 | 0.667 |
@@ -121,4 +125,5 @@ Values only; no thresholds are applied.
 | spectracer.reader | 8 | 0 | 0.0 |
 | spectracer.recorder | 0 | 1 | 1.0 |
 | spectracer.report | 0 | 5 | 1.0 |
+| spectracer.rules | 2 | 0 | 0.0 |
 | spectracer.summary | 1 | 4 | 0.8 |

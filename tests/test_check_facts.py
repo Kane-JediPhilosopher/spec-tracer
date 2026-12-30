@@ -537,15 +537,32 @@ def without_facts(out: dict) -> str:
 
 
 class HarnessReuse(unittest.TestCase):
-    def test_by_default_the_loop_is_as_it_was(self):
+    def test_with_direct_the_loop_is_as_it_was(self):
+        """Pinned to check_facts="direct" (the loop's default until Run 36)."""
         with mock.patch.dict(os.environ):
             os.environ.pop("SPECTRACER_CHECK_FACTS", None)
             with mock.patch.object(loop, "graph_for", side_effect=AssertionError("a graph was built")), \
                     mock.patch.object(graph_module, "build", side_effect=AssertionError("a graph was built")):
-                out = run(SHOP, "modules", Script(ONE_SHORT, GOOD))
+                out = run(SHOP, "modules", Script(ONE_SHORT, GOOD), check_facts="direct")
         self.assertEqual((out["conforms"], out["rounds"]), (True, 2))
         self.assertNotIn("facts", out)
         self.assertEqual(list(out), ["conforms", "stopped", "rounds", "cap", "kind", "complete", "diagram", "result", "history"])
+
+    def test_by_default_the_loop_builds_one_graph_and_reuses_it(self):
+        """Run 36: the counterpart. With nothing asked for, the loop takes its facts from the graph; the environment
+        variable can still ask for "direct"; the core's own default stays "direct"."""
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SPECTRACER_CHECK_FACTS", None)
+            os.environ.pop("SPECTRACER_HARNESS_REUSE", None)
+            plain = run(SHOP, "modules", Script(ONE_SHORT, GOOD), check_facts="direct")
+            out = run(SHOP, "modules", Script(ONE_SHORT, GOOD))
+            self.assertEqual(out["facts"], {"check_facts": "graph", "reuse": "on", "graph_builds": 1, "graph_reused": 2})
+            self.assertEqual(without_facts(out), without_facts(plain))
+            os.environ["SPECTRACER_CHECK_FACTS"] = "direct"
+            self.assertNotIn("facts", run(SHOP, "modules", Script(ONE_SHORT, GOOD)))
+            os.environ.pop("SPECTRACER_CHECK_FACTS")
+            with mock.patch.object(graph_module, "build", side_effect=AssertionError("a graph was built")):
+                self.assertTrue(check(GOOD, SHOP)["conforms"])
 
     def test_one_graph_for_a_run_and_the_same_results(self):
         plain = run(SHOP, "modules", Script(ONE_SHORT, GOOD), check_facts="direct")
@@ -701,8 +718,11 @@ class HarnessReuse(unittest.TestCase):
                 self.assertEqual(json.loads(record.read_text())["facts"]["reuse"], "off")
                 with mock.patch.dict(os.environ):
                     os.environ.pop("SPECTRACER_CHECK_FACTS", None)
+                    # pinned to --check-facts direct (the default until Run 36), with the new default as its counterpart
+                    self.assertEqual(harness_main([str(SHOP), "modules", "--drawer", drawer, "--check-facts", "direct", "--json", str(record)]), 0)
+                    self.assertNotIn("facts", json.loads(record.read_text()))
                     self.assertEqual(harness_main([str(SHOP), "modules", "--drawer", drawer, "--json", str(record)]), 0)
-                self.assertNotIn("facts", json.loads(record.read_text()))
+                    self.assertEqual(json.loads(record.read_text())["facts"]["check_facts"], "graph")
 
 
 class HarnessPrompts(unittest.TestCase):

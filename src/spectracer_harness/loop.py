@@ -21,9 +21,11 @@ Rules of the loop:
   and the findings name what is left out. run(..., complete="off") and --allow-partial give the core's own default,
   under which a first draft may leave things out.
 
-Where the check takes its facts from (Run 35). run(..., check_facts=...), or SPECTRACER_CHECK_FACTS, as for the core:
-  "direct"  (the default) every check of every round reads the package again, as before. Nothing here is different.
-  "graph"   the core takes its facts from a fact graph. With reuse "on" (the default; run(..., reuse="off"),
+Where the check takes its facts from (Run 35). run(..., check_facts=...), or SPECTRACER_CHECK_FACTS, as for the core;
+with neither, "graph" (the default of the loop since Run 36, the user's choice of 2026-12-30; the core's own default
+stays "direct"):
+  "direct"  every check of every round reads the package again, as before Run 35. Nothing here is different.
+  "graph"   (the default here) the core takes its facts from a fact graph. With reuse "on" (the default; run(..., reuse="off"),
             SPECTRACER_HARNESS_REUSE=off or --no-reuse turn it off) one graph is built in the first round and used by
             every later check of the run, for as long as the package's files are as they were: before each check the
             path and the content of every .py and .pyi file under the package are hashed, and the graph is built again
@@ -264,14 +266,14 @@ def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS
     and reason when the drawer failed.
     complete: "on" (the default here): everything the tool read in the code must be drawn; "off": the core's own
     default, where what a diagram leaves out is only counted.
-    check_facts, reuse (Run 35; see the module notes): "direct" (the default) or "graph"; and, under "graph", "on" (the
+    check_facts, reuse (Run 35; see the module notes): "graph" (the default here since Run 36) or "direct"; and, under "graph", "on" (the
     default: one graph for the run, built again only when the package's files change) or "off". Under "graph" the
     returned dict also has "facts"."""
     if rounds < 1:
         raise ValueError("rounds must be at least 1")
     if complete not in ("on", "off"):
         raise ValueError(f"complete must be 'on' or 'off', not {complete!r}")
-    check_facts = facts_mode(check_facts)
+    check_facts = facts_mode(check_facts or os.environ.get("SPECTRACER_CHECK_FACTS") or "graph")      # Run 36: the loop's own default
     reuse = reuse or os.environ.get("SPECTRACER_HARNESS_REUSE") or "on"
     if reuse not in ("on", "off"):
         raise ValueError(f"reuse must be 'on' or 'off', not {reuse!r}")

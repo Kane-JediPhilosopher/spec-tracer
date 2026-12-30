@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-partial", action="store_true",
                         help="let a diagram leave things out (the core's default rule); without it everything must be drawn")
     parser.add_argument("--check-facts", choices=("direct", "graph"),
-                        help="where the check takes its facts from (default: SPECTRACER_CHECK_FACTS, else direct)")
+                        help="where the check takes its facts from (default: SPECTRACER_CHECK_FACTS, else graph)")
     parser.add_argument("--no-reuse", action="store_true",
                         help="with --check-facts graph: build the fact graph again for every check, not once for the run")
     parser.add_argument("--print-prompt", action="store_true", help="print the first prompt and stop")
