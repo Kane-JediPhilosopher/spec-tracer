@@ -410,6 +410,7 @@ class Separate(unittest.TestCase):
                         "_BY_ITS_METHOD", "_LABEL_DOUBT", "_NARROWED", "_NEVER_A_METHOD", "_could_be"}
     RUN37_FROM_RULES = {"AmbiguousName", "_binder", "_unique", "_unique_text"}
     RUN37_FROM_THE_CHECK = {".check", "_class_lists", "_module_lists", "_state_lists"}      # inside the three cuts only
+    RUN38_READER = {"callfacts"}            # one more reader, imported inside build() and only with call_facts "on"
 
     def imports(self, path: Path) -> set:
         names = set()
@@ -444,7 +445,7 @@ class Separate(unittest.TestCase):
         return found
 
     def test_it_imports_the_readers_and_the_standard_library_only(self):
-        run37 = self.RUN37_FROM_RULES | self.RUN37_FROM_THE_CHECK
+        run37 = self.RUN37_FROM_RULES | self.RUN37_FROM_THE_CHECK | self.RUN38_READER
         self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"} - self.RUN35_FROM_RULES - run37, self.RUN31_IMPORTS)
         self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"}, self.RUN31_IMPORTS | self.RUN35_FROM_RULES | run37)
         # what it gained in Run 35 is one module of the tool that itself imports nothing

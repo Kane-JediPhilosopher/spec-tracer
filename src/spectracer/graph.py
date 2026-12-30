@@ -17,6 +17,9 @@ graph is one record of one reader. The readers, by the name the graph gives them
   "hiding"          spectracer.hiding.members             the names each class defines
   "effects"         spectracer.behaviour.effects          per method: the fields of self it reads and writes
   "state_machines"  spectracer.behaviour.state_machines   state fields, states, transitions, unknown, unvouched
+  "call_facts"      spectracer.callfacts.call_facts       Run 38, only when asked for (SPECTRACER_CALL_FACTS=on, or
+                                                          build(..., call_facts="on"); "off" is the default): per
+                                                          function and method, its call sites in order. See below.
 
 THE SCHEMA (version 1). A graph is five things: root, settings, readers, points, lines.
 
@@ -71,6 +74,24 @@ THE SCHEMA (version 1). A graph is five things: root, settings, readers, points,
             machine as a whole, among it "set_aside": outside writes left out because mypy typed the object
             as another class. Those rest on mypy and say so themselves ("read_by").
 
+CALL FACTS (Run 38, part A; in the graph only when it was built with call_facts "on"; nothing of the above changes
+with them, and no check reads them yet). The reader "call_facts" gives, per function and method, the calls written
+in its body (callfacts.py says what is listed and when a call is tied). In the graph:
+  contains   module or class -> function: one line per def read, data["n"] its number, data["defined"] how many
+             defs give the id
+  calls      function -> function: a call site tied to that function or method. Standing "read" when the target
+             was read by name, by mypy and by our own reading alike (data["by"] == "name"); "unproved" when it rests
+             on mypy's type for the object (data["by"] == "type"). A call of a class is tied to the __init__ it
+             runs; data["constructs"] is the class.
+             function -> outside point: a call known to go outside the package (data["reason"] == "outside");
+             it is not a tie.
+  unknown    function -> nothing, about "calls": a call site that is not tied; data["reason"] and data["why"] say why
+  Every site line has in data: "of" (the number of the def it is written in), "order", "runs", "column", "text",
+  "straight", "inside", "inner" (see callfacts.py). Graph.call_facts() gives the reader's result back;
+  Graph.call_sites(function id) the sites of one function or method.
+settings["call_facts"] is "on" in such a graph and absent otherwise. The switch is not one of the variables a graph
+must agree on with a check (settings["environment"]): the checks read nothing of it.
+
 What can be asked of a graph (methods of Graph):
   lines(kind, standing, reader, about)   all lines of one kind, one standing, one reader
   attached(point)                        a point, everything written inside it, and every line touching those
@@ -120,7 +141,7 @@ READ, UNPROVED, UNVOUCHED, UNKNOWN = "read", "unproved", "unvouched", "unknown"
 STANDINGS = (READ, UNPROVED, UNVOUCHED, UNKNOWN)
 POINT_KINDS = ("package", "module", "class", "function", "attribute", "state", "outside")
 LINE_KINDS = ("contains", "inherits", "uses", "imports", "calls", "reads", "writes", "changes-state", "unknown")
-READERS = ("modules", "extract", "mypy", "hiding", "effects", "state_machines")
+READERS = ("modules", "extract", "mypy", "hiding", "effects", "state_machines", "call_facts")
 _SWITCHES = ("SPECTRACER_STATE_TYPES", "SPECTRACER_STATE_SAFETY_NET", "SPECTRACER_STATE_VALUES", "SPECTRACER_STATE_ENUMS",
              "SPECTRACER_STATE_PROPERTIES", "SPECTRACER_SCOPE_CHECK", "SPECTRACER_CALL_RESULTS",
              "SPECTRACER_STATE_LABEL_DOUBT", "SPECTRACER_SUPER_CALLS", "SPECTRACER_SCOPE_FIXES")
@@ -138,6 +159,9 @@ _UNRESOLVED = ("from", "text", "file", "line")
 _STATE_UNKNOWN = ("kind", "method", "text", "file", "line")
 _SKIPPED = ("file", "line", "reason")
 _MACHINE = ("class", "file", "line", "states", "initial", "transitions", "unknown", "unvouched")
+_OWNER = ("id", "module", "class", "name", "file", "line", "defined", "sites")           # Run 38: a function's record of the call facts
+_SITE = ("order", "runs", "line", "column", "text", "straight", "inside", "inner", "tied", "to", "kind", "by", "receiver", "via", "constructs",
+         "reason", "why")
 
 def pid(kind: str, name: str) -> str:
     """The id of a point."""
@@ -510,6 +534,24 @@ class Graph:
             out.append({k: parts[k] if k in parts else data[k] for k in data["keys"]})
         return out
 
+    def call_facts(self) -> dict:
+        """Run 38: the call facts, as callfacts.call_facts() gave them. Only in a graph built with call_facts "on"."""
+        about = self._need("call_facts")
+        functions: list[dict] = []
+        for e in self._of("call_facts", "contains"):
+            functions.append(_record({**e["data"], "sites": []}, _OWNER, id=_name(e["to"]), file=e["file"], line=e["line"]))
+            del functions[-1]["n"]
+        for e in self.lines_list:
+            if e["reader"] == "call_facts" and e["kind"] in ("calls", "unknown"):
+                data = {k: v for k, v in e["data"].items() if k != "of"}
+                functions[e["data"]["of"]]["sites"].append(_record(data, _SITE, line=e["line"], to=_name(e["to"]) if e["to"] is not None else None))
+        return {"root": about["root"], "functions": functions, "counts": about["counts"], "source": about["source"], "notes": about["notes"]}
+
+    def call_sites(self, function: str) -> list[dict]:
+        """Run 38: the call sites of one function or method, by its id, in source order (those of every def that
+        gives the id, when it is defined more than once). Only in a graph built with call_facts "on"."""
+        return [site for f in self.call_facts()["functions"] if f["id"] == function for site in f["sites"]]
+
     # ---- the cuts: what check.py sends to the Lean checker, from the graph alone ----
     # Run 37: the lists are written by check.py alone (_class_lists, _module_lists, _state_lists: the code behind every
     # verdict). A cut hands that code the facts out of this graph and returns its lists; nothing is encoded here.
@@ -575,7 +617,7 @@ class Graph:
 
 
 def build(package_dir: str | Path, types: str | None = None, safety_net: str | None = None,
-          sources: tuple | None = None, verify: bool = True, label_doubt: str | None = None) -> Graph:
+          sources: tuple | None = None, verify: bool = True, label_doubt: str | None = None, call_facts: str | None = None) -> Graph:
     """One graph for a package, from the results of the existing readers.
 
     types: the Run 27 switch, handed to every reader ("on" by default, or SPECTRACER_STATE_TYPES).
@@ -583,6 +625,10 @@ def build(package_dir: str | Path, types: str | None = None, safety_net: str | N
     label_doubt: the Run 30 switch, handed to the state reader ("narrow" by default, or SPECTRACER_STATE_LABEL_DOUBT).
     sources: which sources of class links to read, of "ast" and "mypy". By default both where the pinned mypy can be
     used, and "ast" alone where it cannot; asking for "mypy" where it cannot be used raises MypyUnavailable.
+    call_facts: the Run 38 switch ("off" by default, or SPECTRACER_CALL_FACTS). "on": the call facts are read too
+    (callfacts.py; this needs the pinned mypy, whatever the sources, and raises MypyUnavailable without it) and put
+    into the graph under the reader "call_facts". "off": the graph is what it was before Run 38, and callfacts.py is
+    not loaded.
     verify: check, before the graph is returned, that every reader's result comes back out of it unchanged, and
     raise GraphError if one does not (nothing may be lost on the way in)."""
     from . import behaviour, hiding, mypy_facts as mypy_reader, reader       # the readers; this module reads no file of the package itself
@@ -597,6 +643,9 @@ def build(package_dir: str | Path, types: str | None = None, safety_net: str | N
     label_doubt = label_doubt or os.environ.get("SPECTRACER_STATE_LABEL_DOUBT") or "narrow"
     if label_doubt not in _LABEL_DOUBT:
         raise GraphError(f"label_doubt must be one of {_LABEL_DOUBT}, not {label_doubt!r}")
+    call_facts = call_facts or os.environ.get("SPECTRACER_CALL_FACTS") or "off"
+    if call_facts not in ("on", "off"):
+        raise GraphError(f"call_facts must be 'on' or 'off', not {call_facts!r}")
     if sources is None:
         sources = ("ast", "mypy") if mypy_reader.available() else ("ast",)
     if not sources or any(s not in ("ast", "mypy") for s in sources):
@@ -604,6 +653,8 @@ def build(package_dir: str | Path, types: str | None = None, safety_net: str | N
     graph = Graph(root.name, {"types": types, "safety_net": safety_net, "label_doubt": label_doubt, "sources": [s for s in ("ast", "mypy") if s in sources],
                               "start": behaviour.START, "environment": {}})
     graph.settings["environment"] = graph.environment_now()
+    if call_facts == "on":                  # Run 38: said only when on, so that a graph built without them is what it was
+        graph.settings["call_facts"] = "on"
     package = graph.add_point(pid("package", root.name))
     given: dict[str, object] = {}
 
@@ -727,11 +778,30 @@ def build(package_dir: str | Path, types: str | None = None, safety_net: str | N
         for u in machine["unknown"]:
             graph.add_line("unknown", owner, None, "state_machines", UNKNOWN, u.get("file"), u.get("line"),
                            _data(u, ("file", "line"), _STATE_UNKNOWN), about="changes-state")
+    if call_facts == "on":                  # Run 38, part A: per function and method, its call sites (see the module notes)
+        from . import callfacts             # only here: with the switch off the module is never loaded
+        sites = timed("call_facts", lambda: callfacts.call_facts(root))
+        graph.readers["call_facts"] = {k: sites[k] for k in ("root", "counts", "source", "notes")}
+        for n, f in enumerate(sites["functions"]):
+            holder = pid("class", f["class"]) if f["class"] else pid("module", f["module"])
+            me = pid("function", f["id"])
+            graph.add_line("contains", holder, me, "call_facts", READ, f["file"], f["line"],
+                           {**_data(f, ("id", "file", "line", "sites"), _OWNER), "n": n})
+            for site in f["sites"]:
+                data = {**_data(site, ("line", "to"), _SITE), "of": n}
+                if site["tied"]:
+                    graph.add_line("calls", me, pid("function", site["to"]), "call_facts", READ if site["by"] == "name" else UNPROVED,
+                                   f["file"], site["line"], data)
+                elif site["reason"] == "outside":
+                    graph.add_line("calls", me, pid("outside", site["to"]), "call_facts", READ if site["by"] == "name" else UNPROVED,
+                                   f["file"], site["line"], data)
+                else:
+                    graph.add_line("unknown", me, None, "call_facts", UNKNOWN, f["file"], site["line"], data, about="calls")
     graph.timings["total"] = round(time.perf_counter() - started, 3)
 
     if verify:
         back = {"modules": graph.module_facts, "hiding": graph.members, "effects": graph.effects, "state_machines": graph.machines,
-                "extract": lambda: graph.class_facts("ast"), "mypy": lambda: graph.class_facts("mypy")}
+                "extract": lambda: graph.class_facts("ast"), "mypy": lambda: graph.class_facts("mypy"), "call_facts": graph.call_facts}
         for name in graph.readers:
             want = given[name] if name == "hiding" else _plain(given[name])
             if back[name]() != want:

@@ -54,3 +54,8 @@ flowchart LR
     wrapper --> reader
     wrapper --> mypy_facts
     report --> wrapper
+    callfacts
+    callfacts --> mypy_facts
+    callfacts --> reader
+    callfacts --> extract
+    factgraph --> callfacts
