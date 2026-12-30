@@ -19,6 +19,10 @@ classDiagram
     class AmbiguousDrawnName
     class SubjectNotInGraph
     class CannotWrite
+    class GraphDoesNotFit
+    GraphError <|-- GraphDoesNotFit
+    AmbiguousName <|-- AmbiguousDrawnName
+    SubjectNotFound <|-- SubjectNotInGraph
     GraphError <|-- AmbiguousDrawnName
     GraphError <|-- SubjectNotInGraph
     Graph ..> GraphError

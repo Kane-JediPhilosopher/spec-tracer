@@ -1,7 +1,8 @@
 """The fact graph: one store of what the readers of a package produce (Run 31, first half).
 
-Nothing uses this module yet. The check, the report and every other module work as before; no module
-imports this one. It is built beside them so that, later, the check, the look-ahead, the pre-flight pass
+Until Run 35 nothing used this module. Since Run 35 the check can take its facts from a graph, behind a switch that
+is off by default (check_facts="graph", see check.py); check.py imports this module only then, inside the function
+that needs it. No other module imports this one. It was built so that the check, the look-ahead, the pre-flight pass
 and the reports can all ask one thing, and so that the two sides of the tool (class links, state fields)
 can no longer disagree unseen about which classes exist.
 
@@ -82,6 +83,11 @@ The cuts rebuild, from the graph alone, what the check uses today:
       the three lists (diagram, code, uncertain) that check.py sends to the Lean checker for a diagram.
       They repeat the encoding written in check.py as of Run 29 (commit d48d244); tests/test_graph.py holds
       the two equal. A diagram is the object the diagram parsers give; it is only read.
+      The check does not use the cuts (Run 35): under check_facts="graph" it asks the graph for the readers' results
+      (the five methods above) and encodes them with its own code, the same code it uses for facts read directly.
+      The cuts stay a second, separate writing of the encoding, and tests/test_check_facts.py holds what the check
+      sends to the Lean checker under "graph" equal to them. The label rule (_could_be) and the error classes are no
+      longer copies: their one home is rules.py.
 """
 from __future__ import annotations
 
@@ -90,6 +96,11 @@ import os
 import sys
 import time
 from pathlib import Path
+
+# Run 35: the label rule and the error classes have one home, rules.py, shared with check.py. The names below are
+# those very objects, importable from here as before.
+from .rules import (AmbiguousDrawnName, GraphError, SubjectNotInGraph,              # noqa: F401
+                    _BY_ITS_METHOD, _LABEL_DOUBT, _NARROWED, _NEVER_A_METHOD, _could_be)
 
 SCHEMA = 1
 READ, UNPROVED, UNVOUCHED, UNKNOWN = "read", "unproved", "unvouched", "unknown"
@@ -114,27 +125,6 @@ _UNRESOLVED = ("from", "text", "file", "line")
 _STATE_UNKNOWN = ("kind", "method", "text", "file", "line")
 _SKIPPED = ("file", "line", "reason")
 _MACHINE = ("class", "file", "line", "states", "initial", "transitions", "unknown", "unvouched")
-
-# Run 21, as in check.py: how an "unknown" entry of a state machine bears on a method label, by its kind.
-_BY_ITS_METHOD = ("write", "setattr", "nested-write", "recursion", "property-write",
-                  "setter-not-read", "setattr-override", "argument-switched")
-_NEVER_A_METHOD = ("initial", "enum-member")
-_NARROWED = ("subclass-write", "outside-write")        # Run 30, as in check.py: the kinds the "narrow" rule reads the written state of
-_LABEL_DOUBT = ("narrow", "any")
-
-
-class GraphError(ValueError):
-    """The graph cannot give what was asked: a reader's result would not come back out of it unchanged, a cut
-    was asked of a graph built without the facts it needs, or a state diagram names no one state field."""
-
-
-class AmbiguousDrawnName(GraphError):
-    """A drawn name matches several ids of the code (as check.AmbiguousName)."""
-
-
-class SubjectNotInGraph(GraphError):
-    """A state diagram's subject is not one state field of the code (as check.SubjectNotFound)."""
-
 
 def pid(kind: str, name: str) -> str:
     """The id of a point."""
@@ -391,6 +381,12 @@ class Graph:
 
     def _skipped(self, reader: str) -> list[dict]:
         return [_record(e["data"], _SKIPPED, file=e["file"], line=e["line"]) for e in self._of(reader, "unknown") if e["about"] == "file"]
+
+    def skipped_files(self) -> list[dict]:
+        """The files of the package nobody could read, as reader.skipped_files() gives them (Run 35): the list of the
+        modules reader, which goes through every file by the same route. Empty for a graph built with types "off"."""
+        self._need("modules")
+        return self._skipped("modules")
 
     def class_facts(self, source: str = "mypy") -> dict:
         """The class links of one source ("mypy" or "ast"), as mypy_facts() or extract() gave them."""
@@ -677,21 +673,6 @@ def _unique_text(items) -> list[str]:
     for item in items:
         if item not in out:
             out.append(item)
-    return out
-
-
-def _could_be(label: str, unknown: list[dict], to: str | None = None, own: dict | None = None) -> list[dict]:
-    """The "unknown" entries of a state machine that could be the method named by a label (as check._could_be: the rule
-    of Run 21, and with own, the machine's "own_writes", the "narrow" rule of Run 30). A copy; the rule's home is check.py."""
-    out = []
-    for u in unknown:
-        if u["kind"] in _NEVER_A_METHOD or (u["kind"] in _BY_ITS_METHOD and u["method"] != label):
-            continue
-        if own is not None and u["kind"] in _NARROWED and "writes" in u and u["writes"] != to:
-            reach = [own[label]] if label in own else list(own.values())
-            if not any(code["any"] or to in code["states"] for code in reach):
-                continue
-        out.append(u)
     return out
 
 

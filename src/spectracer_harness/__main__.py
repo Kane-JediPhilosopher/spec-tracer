@@ -26,6 +26,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", help="write the whole record of the rounds here")
     parser.add_argument("--allow-partial", action="store_true",
                         help="let a diagram leave things out (the core's default rule); without it everything must be drawn")
+    parser.add_argument("--check-facts", choices=("direct", "graph"),
+                        help="where the check takes its facts from (default: SPECTRACER_CHECK_FACTS, else direct)")
+    parser.add_argument("--no-reuse", action="store_true",
+                        help="with --check-facts graph: build the fact graph again for every check, not once for the run")
     parser.add_argument("--print-prompt", action="store_true", help="print the first prompt and stop")
     args = parser.parse_args(argv)
     try:
@@ -35,7 +39,8 @@ def main(argv: list[str] | None = None) -> int:
         if not args.drawer:
             parser.error("--drawer is needed (or --print-prompt)")
         out = run(args.package_dir, args.kind, command_drawer(args.drawer, args.timeout), args.rounds, args.context,
-                  complete="off" if args.allow_partial else "on")
+                  complete="off" if args.allow_partial else "on", check_facts=args.check_facts,
+                  reuse="off" if args.no_reuse else None)
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

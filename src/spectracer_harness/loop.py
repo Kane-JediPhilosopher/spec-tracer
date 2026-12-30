@@ -20,16 +20,29 @@ Rules of the loop:
   complete="on", so a diagram that leaves out a class, module or state the tool read in the code does not conform,
   and the findings name what is left out. run(..., complete="off") and --allow-partial give the core's own default,
   under which a first draft may leave things out.
+
+Where the check takes its facts from (Run 35). run(..., check_facts=...), or SPECTRACER_CHECK_FACTS, as for the core:
+  "direct"  (the default) every check of every round reads the package again, as before. Nothing here is different.
+  "graph"   the core takes its facts from a fact graph. With reuse "on" (the default; run(..., reuse="off"),
+            SPECTRACER_HARNESS_REUSE=off or --no-reuse turn it off) one graph is built in the first round and used by
+            every later check of the run, for as long as the package's files are as they were: before each check the
+            path and the content of every .py and .pyi file under the package are hashed, and the graph is built again
+            when the hash or one of the SPECTRACER_* settings has changed. With reuse "off" the core builds a graph
+            for every check. The result of a run then has one more key, "facts": the two settings and how many times
+            a graph was built and reused. What is not watched: files outside the package's folder (mypy also reads
+            what the package imports).
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import shlex
 import subprocess
 from pathlib import Path
 from typing import Callable
 
-from spectracer.check import check
+from spectracer.check import GraphDoesNotFit, GraphError, check, facts_mode, graph_for
 
 Drawer = Callable[[str], str]
 ROUNDS = 5                      # the cap accepted on 2026-12-21
@@ -63,6 +76,46 @@ TASK = {
     "state": "Draw a state diagram of the field {subject}: every state it can hold, the state an object starts "
              "in, and every change of state a method can make. The title must be exactly {subject}.",
 }
+
+
+def fingerprint(package_dir: str | Path) -> str:
+    """One value for the package as it is now (Run 35): a hash of the path and the content of every .py and .pyi file
+    under its folder, in sorted order. Two calls give the same value exactly when no such file was added, removed,
+    renamed or changed in between. A file that cannot be opened counts by its path and the reason."""
+    root = Path(package_dir).resolve()
+    seen = hashlib.sha256()
+    for path in sorted(p for pattern in ("*.py", "*.pyi") for p in root.rglob(pattern)):
+        try:
+            content = path.read_bytes()
+        except OSError as error:
+            content = f"cannot be read: {type(error).__name__}".encode()
+        name = path.relative_to(root).as_posix().encode()
+        seen.update(len(name).to_bytes(8, "big") + name + len(content).to_bytes(8, "big") + content)
+    return seen.hexdigest()
+
+
+class Facts:
+    """Run 35: the fact graph of one run of the loop. graph() gives a graph that fits a check of a diagram of the
+    kind asked for ("class", "module" or "state"), building it only when there is none yet or when the package's files
+    or the SPECTRACER_* settings are not what they were at the last build. builds and reused count the two cases."""
+
+    def __init__(self, package_dir: str | Path, what: str) -> None:
+        self.package_dir, self.what = package_dir, what
+        self.builds = self.reused = 0
+        self._graph = self._mark = None
+
+    def mark(self) -> tuple:
+        return (fingerprint(self.package_dir), tuple(sorted((k, v) for k, v in os.environ.items() if k.startswith("SPECTRACER_"))))
+
+    def graph(self):
+        mark = self.mark()              # taken before the build: a file changed while building shows at the next check
+        if self._graph is None or mark != self._mark:
+            self._graph, self._mark = None, mark
+            self._graph = graph_for(self.package_dir, self.what)
+            self.builds += 1
+        else:
+            self.reused += 1
+        return self._graph
 
 
 class DrawerFailed(RuntimeError):
@@ -205,17 +258,42 @@ def labelled(diagram: str, note: str) -> str:
 
 
 def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS, context: str = "inline",
-        complete: str = "on") -> dict:
+        complete: str = "on", check_facts: str | None = None, reuse: str | None = None) -> dict:
     """The loop. Returns: conforms, stopped ("conforms", "cap" or "drawer failed"), rounds, cap, kind, complete,
     diagram (the last text, labelled), result (the core's last check, or None), history (one entry per round),
     and reason when the drawer failed.
     complete: "on" (the default here): everything the tool read in the code must be drawn; "off": the core's own
-    default, where what a diagram leaves out is only counted."""
+    default, where what a diagram leaves out is only counted.
+    check_facts, reuse (Run 35; see the module notes): "direct" (the default) or "graph"; and, under "graph", "on" (the
+    default: one graph for the run, built again only when the package's files change) or "off". Under "graph" the
+    returned dict also has "facts"."""
     if rounds < 1:
         raise ValueError("rounds must be at least 1")
     if complete not in ("on", "off"):
         raise ValueError(f"complete must be 'on' or 'off', not {complete!r}")
+    check_facts = facts_mode(check_facts)
+    reuse = reuse or os.environ.get("SPECTRACER_HARNESS_REUSE") or "on"
+    if reuse not in ("on", "off"):
+        raise ValueError(f"reuse must be 'on' or 'off', not {reuse!r}")
     what = _kind(kind)
+    kept = Facts(package_dir, what) if check_facts == "graph" and reuse == "on" else None
+
+    def ask(diagram_text: str) -> dict:
+        """One check by the core. Under "direct" this is the call the loop always made."""
+        try:
+            if kept is None:
+                return check(diagram_text, package_dir, complete=complete, check_facts=check_facts)
+            try:
+                return check(diagram_text, package_dir, complete=complete, check_facts="graph", graph=kept.graph())
+            except GraphDoesNotFit:         # the reply is of another kind than the graph was built for: let the core build its own
+                return check(diagram_text, package_dir, complete=complete, check_facts="graph")
+        except GraphError as error:         # a fault of the tool, not of the drawing: never told to the drawer as a refusal
+            raise RuntimeError(f"the fact graph could not be used: {error}") from error
+        finally:
+            if check_facts == "graph":
+                out["facts"] = {"check_facts": "graph", "reuse": reuse, "graph_builds": kept.builds if kept else None,
+                                "graph_reused": kept.reused if kept else None}
+
     first = draft_prompt(package_dir, kind, context)
     prompt, history, never_drawn, last, text = first, [], None, None, None
     out = {"conforms": False, "stopped": "cap", "rounds": 0, "cap": rounds, "kind": kind, "complete": complete, "diagram": None,
@@ -231,7 +309,7 @@ def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS
         entry = {"round": round_no, "diagram": text}
         history.append(entry)
         try:
-            result = check(text, package_dir, complete=complete)
+            result = ask(text)
             if result["kind"] != what:
                 raise ValueError(f"This is a {result['kind']} diagram; a {what} diagram was asked for.")
             subject = result.get("subject")
@@ -253,7 +331,7 @@ def run(package_dir: str | Path, kind: str, drawer: Drawer, rounds: int = ROUNDS
                 note = (f"Drawn by an LLM; checked by Spec Tracer: conforms to the code as it was at the check, after {round_no} "
                         f"round{'s' if round_no > 1 else ''}. {result['coverage']['drawn']} of {result['coverage']['total']} drawn.")
                 final = labelled(text, note)
-                again = check(final, package_dir, complete=complete)       # the label is only true of the text it sits in
+                again = ask(final)       # the label is only true of the text it sits in
                 if again["conforms"] and again["outcomes"] == result["outcomes"]:
                     out.update(conforms=True, stopped="conforms", diagram=final, result=again)
                     return out

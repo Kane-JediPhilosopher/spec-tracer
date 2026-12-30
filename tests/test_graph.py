@@ -321,7 +321,20 @@ class Sides(unittest.TestCase):
 
 class Separate(unittest.TestCase):
     """The graph is built beside the current code: no other module of the tool imports it, so no result of the
-    check or report commands can depend on it. It imports the readers, and beside them only the standard library."""
+    check or report commands can depend on it. It imports the readers, and beside them only the standard library.
+
+    Changed in Run 35, and pinned here as it was. Two of these tests held "nothing uses the graph yet" in a form that
+    Run 35 had to change: the check may now take its facts from a graph, behind a switch that is off by default, and
+    the label rule and the error classes moved to rules.py, which the graph imports. Each of the two keeps everything
+    it held for every other module; what it now allows is written out (RUN35_*), and tests/test_check_facts.py holds
+    the counterpart: check.py imports the graph only inside two functions, and under the default setting the graph
+    module is never loaded."""
+
+    RUN35_MAY_IMPORT_THE_GRAPH = {"check.py"}       # before Run 35: nobody
+    RUN31_IMPORTS = {"json", "os", "sys", "time", "pathlib", "Path",
+                     ".", "behaviour", "hiding", "mypy_facts", "reader", ".extract", "extract", ".modules", "extract_modules"}
+    RUN35_FROM_RULES = {".rules", "AmbiguousDrawnName", "GraphError", "SubjectNotInGraph",
+                        "_BY_ITS_METHOD", "_LABEL_DOUBT", "_NARROWED", "_NEVER_A_METHOD", "_could_be"}
 
     def imports(self, path: Path) -> set:
         names = set()
@@ -334,14 +347,18 @@ class Separate(unittest.TestCase):
         return names
 
     def test_no_other_module_imports_it(self):
+        seen = 0
         for path in sorted((ROOT / "src" / "spectracer").glob("*.py")):
-            if path.name != "graph.py":
+            if path.name != "graph.py" and path.name not in self.RUN35_MAY_IMPORT_THE_GRAPH:
                 self.assertFalse([n for n in self.imports(path) if "graph" in n.lower()], path.name)
+                seen += 1
+        self.assertGreaterEqual(seen, 15)       # every module of Run 31 but the check is still held to it
 
     def test_it_imports_the_readers_and_the_standard_library_only(self):
-        self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"},
-                         {"json", "os", "sys", "time", "pathlib", "Path",
-                          ".", "behaviour", "hiding", "mypy_facts", "reader", ".extract", "extract", ".modules", "extract_modules"})
+        self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"} - self.RUN35_FROM_RULES, self.RUN31_IMPORTS)
+        self.assertEqual(self.imports(Path(module.__file__)) - {"__future__", "annotations"}, self.RUN31_IMPORTS | self.RUN35_FROM_RULES)
+        # what it gained in Run 35 is one module of the tool that itself imports nothing
+        self.assertEqual(self.imports(ROOT / "src" / "spectracer" / "rules.py"), {"__future__", "annotations"})
 
     def test_it_does_not_load_the_check(self):
         import subprocess

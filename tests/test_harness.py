@@ -158,7 +158,14 @@ class Prompts(unittest.TestCase):
             self.assertNotIn(arrow, prompt)
 
     def test_the_prompt_code_reads_files_and_nothing_else_of_the_core(self):
-        """draft_prompt cannot leak facts it never asks for: the harness takes one name from the core, check."""
+        """draft_prompt cannot leak facts it never asks for: the harness takes one name from the core, check.
+
+        Changed in Run 35, and pinned here as it was. The loop can now keep one fact graph for a run (off by default),
+        so it takes four more names from the same module of the core: the switch, the builder of the graph, and two
+        error classes. The one name of Run 33 is still held; the four added are written out. The counterpart is in
+        tests/test_check_facts.py (HarnessPrompts): the code that writes prompts never touches the graph, and the
+        prompts of a run are the same text with and without it."""
+        run35_added = {("spectracer.check", name) for name in ("facts_mode", "graph_for", "GraphDoesNotFit", "GraphError")}
         used = set()
         for path in (ROOT / "src" / "spectracer_harness").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -166,7 +173,8 @@ class Prompts(unittest.TestCase):
                     used |= {(node.module, alias.name) for alias in node.names}
                 elif isinstance(node, ast.Import):
                     used |= {(alias.name, "") for alias in node.names if alias.name.startswith("spectracer")}
-        self.assertEqual(used, {("spectracer.check", "check")})
+        self.assertEqual(used - run35_added, {("spectracer.check", "check")})
+        self.assertEqual(used, {("spectracer.check", "check")} | run35_added)
 
     def test_path_context_gives_the_folder_and_no_source(self):
         prompt = draft_prompt(SHOP, "modules", context="path")
@@ -268,6 +276,7 @@ class Separate(unittest.TestCase):
 
     def test_no_provider_and_no_network(self):
         allowed = {"__future__", "argparse", "json", "sys", "pathlib", "re", "shlex", "subprocess", "typing", "spectracer.check", "loop"}
+        allowed |= {"hashlib", "os"}        # Run 35: to see whether the package's files changed; both standard library, neither a network
         for path in (ROOT / "src" / "spectracer_harness").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = ([a.name for a in node.names] if isinstance(node, ast.Import)
