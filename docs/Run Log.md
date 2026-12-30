@@ -26,6 +26,8 @@ The user, 2026-12-30: "remove Nano's output and reasoning limits." Done in `scri
 - `itsdangerous` classes, `tinydb` classes: no diagram in round 1.
 - Bar: every run ended in a recorded state, no crash. Nothing conformed, so nothing to re-check. One finding sent back (the refusal), right by the notation in the prompt. No repeat made: the stop is the model's own behaviour at temperature 0, not a fault a repeat would cure (Claude's judgement; say so if a repeat is wanted).
 - Across Runs 41 and 42 this model has finished 4 replies out of 11 asked, all for the module diagram, and no class diagram.
+- Measurement (2026-12-30, one request, the `itsdangerous` class-diagram prompt, same settings, reasoning counted): 495 s; prompt 10,584 tokens; reply 32,768 tokens, every one of them reasoning (about 110,000 characters), no diagram text; finish reason "length". The end of the reasoning is the same few sentences repeated over and over ("Also uses Signer (class) in iter_unsigners. Also uses Signer (class) in make_signer. ...").
+- Correction, 2026-12-30 (Claude): my reading above, that the model filled its context window, was wrong. The whole exchange was 43,352 tokens. The reply stopped at exactly 32,768 tokens, a ceiling the service applies to this model whatever allowance is asked (we asked for 1,048,576), and the model spent all of it reasoning because it fell into a loop, repeating itself. So no setting of ours can lift the ceiling, and a higher ceiling would not have helped a reply that is looping.
 
 ## 2026-12-30 — Run 41: the harness with a small model (Nemotron nano)
 
@@ -129,6 +131,24 @@ The trial was approved by the user on 2026-12-30 (it sends public source code to
 **Results:** pending.
 
 ---
+
+**Part A, call facts (2026-12-30; background agent in its own worktree; patch `.external/patches/run38a.patch`, 13 files; NOT applied to the main folder):**
+- New `src/spectracer/callfacts.py` behind `SPECTRACER_CALL_FACTS` (off by default). Per method and function: its direct call sites in source order and in order of running, each tied to one target or not tied with a reason, straight-line or not, and whether it sits in a nested function, lambda or comprehension. In the fact graph with the reader's name; ties made through mypy's types are marked unproved.
+- Five development projects: 859 functions and methods, 3,056 call sites: 862 tied, 729 not tied, 1,465 to code outside the package. Share tied (outside calls left out): **0.542**, beside 0.407 for today's reader counted the same way (0.353 as reported on 12-29, counted in pairs). Per project: itsdangerous 0.693 (today 0.713), cachetools 0.448 (0.492), tinydb 0.509 (0.466), tenacity 0.622 (0.562), pyparsing 0.532 (0.310). Lower than today on two projects: the stricter rule takes away more than the types add there.
+- Planted hard cases: 102 call sites in the fixture, each held by an exact table; 26 named wrong targets asserted absent; none tied wrongly. (Rebound object, overridden method called on the base type, `super()` under multiple inheritance, attribute holding a function, name defined twice, `getattr`: not tied, with the reason. Inherited method, class method, static method, declared result of a call: tied.)
+- Against today's reader, 3,053 sites: both tie 618, of which 475 the same target and 143 the same class named by its `__init__`; any other difference 0. Today ties and the new does not: 99, all by the stricter rule. New ties and today did not: 244. One real disagreement on a fixture (a name imported under another's name); read by the agent, the new facts are right.
+- Existing outputs: 8 captures, 205 files each, 0 differ. Full suite in the worktree: **1,026 pass, 0 failed** (998 and 28 new), 348 s at 6 at a time; lowest memory available 2,485 MB, 15 MB under the floor. No test deleted.
+- The agent's own readings of the bar, listed by it for judgement, not decided: (A1) a call of a class is tied to the `__init__` it runs, with the class kept beside it; (A2) calls to code outside the package are recorded as not tied with the reason "outside"; one existing test widened (the pinned list of what `graph.py` may import now includes the new reader, as Run 37 did for its own). Also: `with` bodies count as not straight-line; with the switch on mypy runs a second time.
+- No departure from the bar found on my reading of the hand-back. Held, not applied, until the user has seen A1, A2 and the widened test.
+- 2026-12-30, later: the user accepted A1, A2 and the widened test ("All approved"). Part A and the first slice of Part B applied to the main folder (the slice's one line in the module diagram added by hand, since both patches wrote at the same place). Main folder: **1,108 tests pass, 0 failed** (998, 28 of Part A, 82 of the readers), 408 s at 4 at a time, lowest memory available 3,216 MB. Self-diagram reports regenerated, both conform.
+
+**Additions to the bar for the rest of Part B (accepted by the user on 2026-12-30, "All approved"; written here before that work):**
+- A message whose text names no method is read, counted and left unchecked; the report gives the count.
+- A title written with brackets, `Order.pay()`, names the starting method `Order.pay`, as `Order.pay` does.
+- Decorations are read and counted and carry no claim, not refused: `autonumber`, boxes around participants (`box`/`rect`), and in PlantUML the participant shapes `boundary`, `control`, `entity`, `database`, `collections`, `queue`, which are outside parties as `actor` is.
+- A participant's label is the name that is checked against the code (class or module); its handle is only a shorthand inside the diagram; with no label the handle is the name checked. The same result in both notations.
+- A call of a class (tied by Part A to the `__init__` it runs, the class kept beside it) is matched by a drawn message to that class that names no method, names the class itself, or names `__init__`: a drawn "create" must not come out "not found" when the code makes the object.
+- Calls to code outside the package are never demanded as left out and never make a message "cannot confirm" by themselves.
 
 **Part B, first slice: the two readers of sequence-diagram text (2026-12-30; background agent in its own worktree; patch `.external/patches/run38b1.patch`; NOT applied to the main folder):**
 - New `src/spectracer/sequence.py` (620 lines, both notations, one parsed form: participants, outside parties, optional starting method from the title, messages in order with their line and whether they sit in a block; replies, notes, activations and blocks read and counted, no claim). Wired into nothing yet. New `tests/test_sequence_parse.py`, 82 tests, pass.
